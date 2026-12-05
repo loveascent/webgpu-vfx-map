@@ -21,7 +21,7 @@ async function start() {
     meldung('');
   }
   const welt = weltStarten(geraet, canvas, KATALOG);
-  bauKatalog(welt); bauWeltRegler(welt); bauVorlagen(welt); bedienung(welt); menues(welt);
+  bauKatalog(welt); bauWeltRegler(welt); bauVorlagen(welt); bedienung(welt); menues(welt); karteZiehbar();
   welt.kam.beiBindung = () => bindungZeigen(welt);
   welt.zuhoerer.add((was) => {
     if (was === 'liste') { bindungPflegen(welt); bauListe(welt); bauAuswahl(welt); }
@@ -162,7 +162,7 @@ function adapter(welt, i) {
 function kopfBauen(welt, i) {
   return el('div', { class: 'auswahl-kopf' },
     el('div', { class: 'kopf-zeile' }, el('b', {}, i.name),
-      el('button', { class: 'knopf klein rund', 'data-kopf': 'andocken', title: 'Karte rechts andocken / wieder am Effekt schweben lassen', onclick: () => { angedockt = !angedockt; localStorage.setItem('vfx-angedockt', angedockt ? '1' : ''); andockenZeigen(); } }, '⇥'),
+      el('button', { class: 'knopf klein rund', 'data-kopf': 'andocken', onclick: karteKnopf }, '⇥'),
       el('button', { class: 'knopf klein rund', title: 'Auswahl aufheben', onclick: () => { if (welt.kam.folgt === i) welt.kam.loese(); welt.waehle(null); } }, '✕')),
     el('span', { class: 'art' }, `Art: ${i.eintrag.name} · ${i.eintrag.gruppe}`),
     el('span', { class: 'stand', 'data-kopf': 'stand', 'aria-live': 'polite' }),
@@ -206,24 +206,59 @@ function reiterBauen(wurzel, art) {
   zeige(Math.min(letzterReiter.get(art) ?? 0, gruppen.length - 1));
 }
 
-/** Feintuning-Karte führen: neben dem gewählten Effekt schweben (Seite mit mehr Platz), weich nachziehen, am Rand halten.
-    Angedockt, auf schmalen Schirmen oder wenn der Effekt nicht im Bild ist: fest rechts (CSS .angedockt). */
-let angedockt = localStorage.getItem('vfx-angedockt') === '1', kartePos = null, linie = null;
+/** Feintuning-Karte: vier Lagen. „folgt“ = schwebt neben dem gewählten Effekt (Standard), „frei“ = am Kopf gezogen und abgelegt,
+    „links“/„rechts“ = am Fensterrand angedockt (beim Ablegen nah am Rand rastet sie ein). Größe: Ecke unten rechts ziehen (CSS resize).
+    Lage und Größe bleiben gespeichert. Schmale Schirme: immer Platte unten. */
+const KARTE_SCHLUESSEL = 'vfx-karte';
+let karte = (() => { try { return { modus: 'folgt', ...JSON.parse(localStorage.getItem(KARTE_SCHLUESSEL) ?? '{}') }; } catch { return { modus: 'folgt' }; } })();
+let kartePos = null, linie = null;
+const karteMerken = () => localStorage.setItem(KARTE_SCHLUESSEL, JSON.stringify(karte));
 function andockenZeigen() {
-  const seite = $('#rechts'), fest = angedockt || matchMedia(SCHMAL).matches;
-  seite.classList.toggle('angedockt', fest);
-  if (fest) { seite.style.left = ''; seite.style.top = ''; kartePos = null; }
-  const k = $('[data-kopf="andocken"]'); if (k) { k.classList.toggle('an', angedockt); k.textContent = angedockt ? '⇤' : '⇥'; }
+  const k = $('[data-kopf="andocken"]'); if (!k) return;
+  const los = karte.modus !== 'folgt';
+  k.classList.toggle('an', los); k.textContent = los ? '⟲' : '⇥';
+  k.title = los ? 'wieder neben dem Effekt schweben lassen' : 'rechts andocken (oder am Kopf ziehen und irgendwo ablegen)';
 }
+function karteKnopf() { karte.modus = karte.modus === 'folgt' ? 'rechts' : 'folgt'; karteMerken(); andockenZeigen(); }
+
+/** Ziehen am Kartenkopf (nicht an Knöpfen): frei ablegen, nah am linken/rechten Rand andocken. Größe aus CSS resize merken. */
+function karteZiehbar() {
+  const seite = $('#rechts'); let zug = null;
+  seite.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.auswahl-kopf') || e.target.closest('button, input, select, a') || matchMedia(SCHMAL).matches) return;
+    const b = seite.getBoundingClientRect();
+    zug = { dx: e.clientX - b.left, dy: e.clientY - b.top, x0: e.clientX, y0: e.clientY }; seite.setPointerCapture(e.pointerId); seite.classList.add('zieht'); e.preventDefault();
+  });
+  seite.addEventListener('pointermove', (e) => {
+    if (!zug || (zug.x0 !== undefined && Math.hypot(e.clientX - zug.x0, e.clientY - zug.y0) < 4)) return;
+    zug.x0 = undefined; karte.modus = 'frei';
+    karte.x = Math.max(0, Math.min(innerWidth - 80, e.clientX - zug.dx)); karte.y = Math.max(0, Math.min(innerHeight - 60, e.clientY - zug.dy));
+    seite.classList.toggle('rastet-links', e.clientX < 40); seite.classList.toggle('rastet-rechts', e.clientX > innerWidth - 40);
+  });
+  const los = (e) => {
+    if (!zug) return; zug = null; seite.classList.remove('zieht', 'rastet-links', 'rastet-rechts');
+    if (karte.modus !== 'frei') return;                                         // nur geklickt, nicht gezogen
+    if (e.clientX < 40) karte.modus = 'links'; else if (e.clientX > innerWidth - 40) karte.modus = 'rechts';
+    karteMerken(); andockenZeigen();
+  };
+  seite.addEventListener('pointerup', los); seite.addEventListener('pointercancel', los);
+  if (karte.b) { seite.style.width = karte.b + 'px'; seite.style.height = karte.h + 'px'; }
+  new ResizeObserver(() => {                                   // nur echte Größenänderung durch den Nutzer merken (Inline-Maße von resize)
+    if (!seite.style.width || seite.hidden) return;
+    karte.b = Math.round(seite.offsetWidth); karte.h = Math.round(seite.offsetHeight); karteMerken();
+  }).observe(seite);
+}
+
 function karteFuehren(welt) {
   const seite = $('#rechts'), i = welt.gewaehlt; linie = null;
   if (!i || seite.hidden) return;
   const w = innerWidth, h = innerHeight, c = welt.kam.projiziere(i.pos, w, h);
-  const fest = angedockt || matchMedia(SCHMAL).matches || !c || c[0] < 0 || c[0] > w || c[1] < 0 || c[1] > h;
-  seite.classList.toggle('angedockt', fest);
+  const schmal = matchMedia(SCHMAL).matches, weg = !c || c[0] < 0 || c[0] > w || c[1] < 0 || c[1] > h;
+  const modus = schmal ? 'rechts' : karte.modus === 'folgt' && weg ? 'rechts' : karte.modus;
+  seite.classList.toggle('angedockt', modus === 'rechts'); seite.classList.toggle('angedockt-links', modus === 'links');
   const kb = seite.offsetWidth, kh = seite.offsetHeight, oben = $('#leiste').getBoundingClientRect().bottom + 10, rand = 12;
   const r = c ? Math.min(260, Math.max(24, (i.radius / (c[2] * welt.kam.tanHalbFov)) * (h / 2))) : 0;   // Bildradius des Effekts
-  if (!fest) {
+  if (modus === 'folgt') {
     const rechtsFrei = w - c[0] >= c[0] * 0.75;                                                      // rechts, solange dort genug Platz ist
     let x = rechtsFrei ? c[0] + r * 1.4 + 80 : c[0] - r * 1.4 - 80 - kb;
     x = Math.max(rand, Math.min(w - kb - rand, x));
@@ -231,8 +266,11 @@ function karteFuehren(welt) {
     if (!kartePos) kartePos = [x, y];
     kartePos[0] += (x - kartePos[0]) * 0.18; kartePos[1] += (y - kartePos[1]) * 0.18;               // weich folgen statt springen
     seite.style.left = kartePos[0].toFixed(1) + 'px'; seite.style.top = kartePos[1].toFixed(1) + 'px';
+  } else if (modus === 'frei') {
+    kartePos = null;
+    seite.style.left = Math.max(0, Math.min(w - 80, karte.x)) + 'px'; seite.style.top = Math.max(oben, Math.min(h - 60, karte.y)) + 'px';
   } else { seite.style.left = ''; seite.style.top = ''; kartePos = null; }
-  if (!c || matchMedia(SCHMAL).matches) return;
+  if (!c || schmal) return;
   const b = seite.getBoundingClientRect(), links = c[0] < b.left;
   const ziel = [links ? b.left : b.right, Math.max(b.top + 24, Math.min(b.bottom - 24, b.top + 46))];
   // Linie beginnt am Rand des Effekts (nicht mitten hindurch) und endet auf Höhe des Kartenkopfs
