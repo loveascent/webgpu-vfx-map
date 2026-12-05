@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- VFX-Karte · eine Seite, eine 3D-Karte, alle Effekte. Optik: Atrium-Kit (kit/). Rechnen und Zeichnen: nur WebGPU. -->
+<html lang="de" data-theme="wolke">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WebGPU VFX-Karte</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="kit/kit.css">
+<link rel="stylesheet" href="core/ui.css">
+</head>
+<body>
+<canvas id="karte" aria-label="3D-Karte: Effekte ziehen, Kamera drehen und zoomen"></canvas>
+<canvas id="zeichen" aria-hidden="true"></canvas>
+
+<!-- Leiste oben: alle Menüs (wie Homeworld / Office). Inhalte unverändert, nur hierher umgezogen. -->
+<header class="leiste" id="leiste">
+  <b class="marke">VFX-Karte</b>
+  <details class="menue" data-menue="effekt"><summary class="knopf">＋ Effekt</summary>
+    <div class="platte glass thick breit"><input class="suche" id="suche" type="search" placeholder="Effekt suchen …" aria-label="Effekt suchen"><div id="katalog"></div></div></details>
+  <details class="menue" data-menue="liste"><summary class="knopf">Auf der Karte <span id="anzahl"></span></summary>
+    <div class="platte glass thick"><div id="aktiv"></div></div></details>
+  <details class="menue" data-menue="vorlagen"><summary class="knopf">Wechselwirkung</summary>
+    <div class="platte glass thick"><p class="faint small">Mehrere Effekte, die aufeinander wirken, auf einmal setzen.</p><div class="chips" id="vorlagen"></div></div></details>
+  <details class="menue" data-menue="welt"><summary class="knopf">Welt &amp; Grafik</summary>
+    <div class="platte glass thick"><div id="welt-regler"></div></div></details>
+  <button class="knopf schalter" id="pause-knopf" title="Alles anhalten (Leertaste)">⏸ Pause</button>
+  <details class="menue" data-menue="hilfe"><summary class="knopf" title="Bedienung">?</summary>
+    <div class="platte glass thick rechtsbuendig"><p class="hilfe" id="hinweis">Ziehen: Kamera (Alt: immer) · auf einem Effekt ziehen: verschieben und werfen (Umschalt: heben) · Doppelklick / F: zentrieren und folgen · lösen: Doppelklick ins Leere, rechte Taste, W A S D · Rad: Zoom · Punkte: Griffe ziehen · Entf: entfernen · Leertaste: Pause</p></div></details>
+  <div class="status" id="hud" role="status"></div>
+</header>
+
+<!-- Feintuning des gewählten Effekts: schwebt neben dem Effekt, Linie zum Effekt (ui.js: karteFuehren) -->
+<aside class="seite rechts tuning glass thick" id="rechts" hidden>
+  <section id="auswahl"></section>
+</aside>
+
+<div class="meldung glass thick" id="meldung" hidden></div>
+<script type="module" src="core/ui.js"></script>
+</body>
+</html>

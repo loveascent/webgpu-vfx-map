@@ -1,0 +1,216 @@
+// Die eine 3D-Karte: Effekte setzen, bewegen, entfernen; je Bild Reize sammeln, jede Instanz rechnen und zeichnen, zusammensetzen.
+// Regel „nur was läuft, kostet“: der Code eines Effekts wird erst beim ersten Spawn geladen (import()), seine Pipelines entstehen in
+// erzeuge() und beim Entfernen wird alles freigegeben. Bewegt sich nichts (keine laufende Physik, Kamera und Regler ruhig), geht
+// KEINE Arbeit an die GPU.
+import { gpuAusGeraet, bildSchleife } from '../lib/kern/gpu.js';
+import { erstelleBildkette } from './bildkette.js';
+import { OrbitKamera } from './kamera.js';
+import { reizeFuer, beschreibe, abstand, windBei } from './reize.js';
+
+export const BODEN = 0, KARTE = 28;
+const MAX_MESSEN = 24;
+
+export const LICHT = {
+  // Atelier: heller Testraum (Fotostudio-Hohlkehle). Himmel pastell-blau, Boden mittelgrau-blau: Glühen UND dunkler Rauch bleiben lesbar.
+  // Anzeigewerte nach Filmkurve + Gamma: Zenit kräftig blau, Horizont lavendel-weiß, Boden blau-lavendel (Werte linear, vor Filmkurve).
+  Atelier: { farbe: [1.0, 0.97, 0.92], zenit: [0.16, 0.34, 1.15], horizont: [1.55, 1.3, 1.8] },
+  Tag: { farbe: [1.0, 0.95, 0.86], zenit: [0.035, 0.07, 0.16], horizont: [0.14, 0.18, 0.26] },
+  Abend: { farbe: [1.0, 0.55, 0.28], zenit: [0.02, 0.022, 0.06], horizont: [0.17, 0.07, 0.045] },
+  Nacht: { farbe: [0.5, 0.62, 1.0], zenit: [0.0015, 0.0025, 0.007], horizont: [0.008, 0.012, 0.024] },
+  Studio: { farbe: [1.0, 0.98, 0.96], zenit: [0.012, 0.014, 0.019], horizont: [0.042, 0.047, 0.058] },
+};
+
+export function weltStarten(geraet, canvas, katalog) {
+  const d = geraet.device;
+  const kette = erstelleBildkette({ device: d, format: geraet.format });
+  const kam = new OrbitKamera();
+  const instanzen = [];
+  const module = new Map();          // art → geladenes Modul (nur was je gespawnt wurde)
+  const einstellungen = { stufe: 'mittel', schwerkraft: 9.8, koppeln: true, maxFps: 60, skala: 1, pause: false,
+    sonneAz: 55, sonneHoehe: 38, sonneStaerke: 1, licht: 'Atelier' };
+  const licht = () => {
+    const a = einstellungen.sonneAz * Math.PI / 180, h = einstellungen.sonneHoehe * Math.PI / 180, c = Math.cos(h);
+    return { richtung: [c * Math.cos(a), Math.sin(h), -c * Math.sin(a)], staerke: einstellungen.sonneStaerke, ...LICHT[einstellungen.licht] };
+  };
+  const welt = { geraet, kam, instanzen, module, einstellungen, katalog, licht, gewaehlt: null, reize: [], schmutzig: true,
+    fps: 0, uebergabenJeSekunde: 0, gpuMs: new Map(), zuhoerer: new Set(), zeiger: { x: 0.5, y: 0.5, vx: 0, vy: 0, strahl: null }, greift: false };
+  const melde = (was) => welt.zuhoerer.forEach((f) => f(was));
+  welt.schmutz = () => { welt.schmutzig = true; };
+
+  let zaehler = 0, warteschlange = Promise.resolve();
+  /** Das Gegenüber eines Effekts. Jede Instanz bekommt ihr eigenes `gpu` (verfolgte Ressourcen). */
+  function raumFuer(huelle) {
+    const gpu = gpuAusGeraet(d, geraet.format);
+    gpu.name = geraet.name; gpu.fehler = geraet.fehler;
+    return { gpu, kam, BODEN, KARTE, kette, zeiger: welt.zeiger, dt: 1 / 60,
+      get stufe() { return einstellungen.stufe; }, get sonne() { return licht().richtung; }, get licht() { return licht(); },
+      get greift() { return welt.greift && welt.gewaehlt === huelle.ref; },
+      schwerkraft: () => einstellungen.schwerkraft,
+      andere: () => instanzen.filter((i) => i.id !== huelle.id),
+      reizeFuer(mitte, halb, max) {
+        const l = einstellungen.koppeln ? reizeFuer(welt.reize, huelle.id, mitte, halb, max) : [];
+        if (huelle.ref) huelle.ref.empfangen = l;
+        return l;
+      },
+      menueNeu: () => melde('panel') };
+  }
+
+  /** Effekt aus dem Katalog setzen. Lädt seinen Code erst jetzt. Spawns laufen nacheinander. */
+  welt.spawn = (art, pos, werte) => {
+    const auftrag = warteschlange.then(() => spawnJetzt(art, pos, werte));
+    warteschlange = auftrag.catch(() => {});
+    return auftrag;
+  };
+  async function spawnJetzt(art, pos, werte) {
+    const eintrag = katalog.find((k) => k.art === art);
+    if (!eintrag) throw new Error('Unbekannter Effekt: ' + art);
+    melde({ laedt: eintrag.name });
+    let modul = module.get(art);
+    if (!modul) { modul = await eintrag.laden(); module.set(art, modul); }
+    const id = ++zaehler, huelle = { id, ref: null };
+    const raum = raumFuer(huelle);
+    const ort = pos ? [...pos] : freierOrt(modul.platz ?? modul.radius * 1.3);
+    let b;
+    d.pushErrorScope('validation');
+    try { b = await modul.erzeuge(raum, { id, name: `${eintrag.name} ${id}`, pos: [ort[0], 0, ort[2]], S: werte, ...(eintrag.vorgabe ?? {}) }); }
+    finally { const f = await d.popErrorScope(); if (f) geraet.fehler.push(`${eintrag.name}: ${f.message.split('\n')[0]}`); }
+    huelle.ref = b;
+    Object.assign(b, { id, art, eintrag, modul, raum, empfaengt: '', empfangen: [], msCpu: 0 });
+    b.name ??= `${eintrag.name} ${id}`; b.vel ??= [0, 0, 0]; b.physik ??= true; b.stufe ??= 'global';
+    b.pos[1] = pos ? Math.max(pos[1], BODEN + b.radius) : BODEN + b.radius + (modul.hoehe ?? 0);
+    b.start = [...b.pos];
+    instanzen.push(b); welt.gewaehlt = b; welt.schmutz(); melde('liste');
+    return b;
+  }
+  function freierOrt(platz) {
+    const z = [kam.ziel[0], kam.ziel[2]];
+    for (let ring = 0; ring < 10; ring++) for (let n = 0; n < Math.max(1, ring * 6); n++) {
+      const w = n / Math.max(1, ring * 6) * Math.PI * 2 + 0.4, x = z[0] + Math.cos(w) * ring * 2.2, y = z[1] + Math.sin(w) * ring * 2.2;
+      if (Math.abs(x) > KARTE - 2 || Math.abs(y) > KARTE - 2) continue;
+      if (instanzen.every((i) => Math.hypot(i.pos[0] - x, i.pos[2] - y) > (i.modul.platz ?? i.radius * 1.3) + platz)) return [x, 0, y];
+    }
+    return [z[0], 0, z[1]];
+  }
+  welt.entferne = async (b) => {
+    const n = instanzen.indexOf(b); if (n < 0) return;
+    instanzen.splice(n, 1); if (welt.gewaehlt === b) welt.gewaehlt = null;
+    welt.reize = welt.reize.filter((z) => z.von !== b.id); welt.gpuMs.delete(b.id); welt.schmutz(); melde('liste');
+    try { await b.vorFrei?.(); await d.queue.onSubmittedWorkDone(); b.frei(); } catch (e) { console.warn('frei:', e); }
+    await d.queue.onSubmittedWorkDone();
+    for (const r of b.raum.gpu.verfolgt) { try { r.destroy(); } catch { /* schon weg */ } }
+    b.raum.gpu.verfolgt.clear();
+  };
+  welt.leeren = async () => { for (const b of [...instanzen]) await welt.entferne(b); };
+  welt.waehle = (b) => { welt.gewaehlt = b; welt.schmutz(); melde('liste'); };
+
+  // ---------- GPU-Zeit je Effekt (timestamp-query): Marken vor und nach der Arbeit jeder Instanz ----------
+  let mess = null;
+  if (geraet.zeitstempel) {
+    mess = { satz: d.createQuerySet({ type: 'timestamp', count: MAX_MESSEN * 2 }),
+      auf: d.createBuffer({ size: MAX_MESSEN * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
+      lesen: d.createBuffer({ size: MAX_MESSEN * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), frei: true, takt: 0 };
+  }
+  const marke = (index, ende) => {
+    const e = d.createCommandEncoder();
+    e.beginComputePass({ timestampWrites: { querySet: mess.satz, [ende ? 'endOfPassWriteIndex' : 'beginningOfPassWriteIndex']: index } }).end();
+    d.queue.submit([e.finish()]);
+  };
+
+  // ---------- Bild ----------
+  const tasten = welt.tasten = new Set();
+  let letzte = performance.now(), bilderGezaehlt = 0, tFps = performance.now(), groesseAlt = '';
+  welt.bild = (jetzt, erzwungen = false) => {
+    const dt = Math.min(0.05, Math.max(0, (jetzt - letzte) / 1000)) || 1 / 60; letzte = jetzt;
+    kam.bewege(tasten, dt);
+    const dpr = Math.min(devicePixelRatio, 1.5) * einstellungen.skala;
+    const W = Math.max(16, Math.round(canvas.clientWidth * dpr)), H = Math.max(16, Math.round(canvas.clientHeight * dpr));
+    const neuGross = `${W}x${H}` !== groesseAlt;
+    const bewegt = !einstellungen.pause && instanzen.some((i) => i.physik);
+    const kamNeu = kam.geaendert();
+    if (!erzwungen && !bewegt && !kamNeu && !neuGross && !welt.schmutzig && !welt.greift) return false;   // Ruhe: keine GPU-Arbeit
+    welt.schmutzig = false;
+    if (neuGross) { canvas.width = W; canvas.height = H; groesseAlt = `${W}x${H}`; }
+    kette.groesse(W, H);
+
+    // Bewegung fallender Körper (Schwerkraft, Boden, Kartenrand)
+    if (bewegt) for (const b of instanzen) {
+      if (!b.physik || !b.modul.faellt || (welt.greift && b === welt.gewaehlt)) continue;
+      b.vel[1] -= einstellungen.schwerkraft * dt;
+      const daempf = Math.exp(-dt * 0.4);
+      for (let k = 0; k < 3; k++) { b.vel[k] *= daempf; b.pos[k] += b.vel[k] * dt; }
+      if (b.pos[1] < BODEN + b.radius) {
+        b.pos[1] = BODEN + b.radius; if (b.vel[1] < 0) b.vel[1] *= -0.35; if (Math.abs(b.vel[1]) < 0.5) b.vel[1] = 0;
+        const reib = Math.exp(-dt * 2.5); b.vel[0] *= reib; b.vel[2] *= reib;
+      }
+      for (const k of [0, 2]) if (Math.abs(b.pos[k]) > KARTE) { b.pos[k] = Math.sign(b.pos[k]) * KARTE; b.vel[k] *= -0.5; }
+    }
+
+    // Reize sammeln: nur bei eingeschalteter Wechselwirkung und mindestens zwei Effekten
+    welt.reize = [];
+    if (einstellungen.koppeln && instanzen.length > 1 && !einstellungen.pause) for (const b of instanzen) {
+      if (!b.physik || !b.reize) continue;
+      for (const z of b.reize()) welt.reize.push({ ...z, von: b.id, art: z.art ?? b.name });
+    }
+    for (const b of instanzen) b.empfangen = [];
+    for (const z of welt.reize) if (z.druck) for (const b of instanzen) {          // Druckwellen schieben fallende Körper
+      if (b.id === z.von || !b.modul.faellt || !b.physik || abstand(b.pos, z) > b.radius) continue;
+      const w = windBei(b.pos, z); for (let i = 0; i < 3; i++) b.vel[i] += (w[i] * dt * 0.9) / Math.max(b.radius, 0.3);   // Fläche/Masse sinkt mit der Größe
+    }
+
+    const k = { auge: kam.pos, pos: kam.pos, rechts: kam.rechts, oben: kam.oben, vor: kam.vor, tanHalbFov: kam.tanHalbFov, aspekt: W / H, fov: kam.fov * Math.PI / 180 };
+    const abst = (b) => Math.hypot(...b.pos.map((x, i) => x - k.pos[i]));
+    const sortiert = [...instanzen].sort((a, c) => abst(c) - abst(a));
+    const messen = mess && mess.frei && sortiert.length > 0 && ++mess.takt % 12 === 0;
+    const bilder = [], ids = [];
+    sortiert.forEach((b, i) => {
+      const mit = messen && i < MAX_MESSEN;
+      if (mit) { marke(i * 2, false); ids.push(b.id); }
+      b.raum.dt = einstellungen.pause ? 0 : dt;
+      const gemerkt = b.physik; if (einstellungen.pause) b.physik = false;
+      const t0 = performance.now();
+      try {
+        const enc = d.createCommandEncoder({ label: b.name });
+        const tex = b.zeichne(enc, k, W, H);
+        d.queue.submit([enc.finish()]);
+        b.nachAbgabe?.();
+        if (tex) bilder.push([tex, !!b.anzeigeWerte]);
+        if (einstellungen.pause) b.physik = gemerkt;
+      } catch (e) { console.error(b.name, e); geraet.fehler.push(`${b.name}: ${e.message}`); b.physik = false; welt.entferne(b); }
+      b.msCpu += (performance.now() - t0 - b.msCpu) * 0.1;
+      if (mit) marke(i * 2 + 1, true);
+    });
+
+    const enc = d.createCommandEncoder({ label: 'zusammensetzen' });
+    kette.himmel(enc, k, licht());
+    for (const [tex, anzeige] of bilder) kette.einblenden(enc, tex, anzeige);
+    kette.ausgeben(enc, geraet.ctx.getCurrentTexture().createView());
+    if (messen) { enc.resolveQuerySet(mess.satz, 0, ids.length * 2, mess.auf, 0); enc.copyBufferToBuffer(mess.auf, 0, mess.lesen, 0, ids.length * 16); }
+    d.queue.submit([enc.finish()]);
+    if (messen) {
+      mess.frei = false;
+      mess.lesen.mapAsync(GPUMapMode.READ).then(() => {
+        const t = new BigUint64Array(mess.lesen.getMappedRange().slice(0));
+        ids.forEach((id, i) => {
+          const ms = Number(t[i * 2 + 1] - t[i * 2]) / 1e6;
+          if (ms >= 0 && ms < 2000) { const alt = welt.gpuMs.get(id); welt.gpuMs.set(id, alt === undefined ? ms : alt * 0.6 + ms * 0.4); }
+        });
+        mess.lesen.unmap(); mess.frei = true;
+      });
+    }
+    bilderGezaehlt++;
+    return true;
+  };
+
+  let uebergabenAlt = 0;
+  setInterval(() => {
+    const jt = performance.now();
+    welt.fps = bilderGezaehlt * 1000 / (jt - tFps); bilderGezaehlt = 0; tFps = jt;
+    welt.uebergabenJeSekunde = geraet.zaehler.uebergaben - uebergabenAlt; uebergabenAlt = geraet.zaehler.uebergaben;
+    for (const b of instanzen) b.empfaengt = einstellungen.koppeln ? beschreibe(b.empfangen) : '';
+    melde('status');
+  }, 1000);
+
+  // Bremse: höchstens ein Bild auf der GPU in Arbeit (sonst stauen sich Aufträge und der Rechner hängt)
+  welt.schleife = bildSchleife({ device: d }, (jetzt) => welt.bild(jetzt), { maxFps: einstellungen.maxFps });
+  return welt;
+}
