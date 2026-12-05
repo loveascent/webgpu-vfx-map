@@ -1,7 +1,7 @@
 /* Aufbau der VFX-Karte. Farben, Schrift und Glas kommen aus dem Atrium-Kit (kit/); hier stehen Anordnung und Feinschliff.
    Leitidee (wie Homeworld): die Szene hat das Bild. Oben eine schlanke Leiste mit Menüs, das Feintuning schwebt als Karte neben dem
    gewählten Effekt (Linie zum Effekt, ui.js karteFuehren) oder ist rechts angedockt. Farbe nur als Wegweiser.
-   Zwei Oberflächen aus derselben Datei: hell = Thema „wolke“ (Standard), dunkel = Thema „nacht“ (Welt & Grafik → Oberfläche). */
+   Zwei Oberflächen aus derselben Datei: dunkel = Thema „nacht“ (Standard), hell = Thema „wolke“ (Welt & Grafik → Oberfläche). */
 
 /* ---------- Werte je Oberfläche ---------- */
 :root, [data-theme] {

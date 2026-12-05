@@ -277,11 +277,12 @@ function bauWeltRegler(welt) {
     h.addEventListener('change', () => { E[k] = h.checked; welt.schmutz(); });
     return el('label', { class: 'zeile' }, el('span', {}, name), h);
   };
-  // Oberfläche: hell (Thema „wolke“) oder dunkel (Thema „nacht“), beide aus core/ui.css; Wahl bleibt gespeichert
+  // Oberfläche: dunkel (Thema „nacht“, Standard: dunkle Glaskarten über dem hellen Atelier-Raum) oder hell („wolke“), beide aus
+  // core/ui.css; Wahl bleibt gespeichert (neuer Schlüssel: alte Testwerte unter „vfx-oberflaeche“ gelten nicht mehr)
   const oberflaeche = () => {
-    const s = el('select', {}, el('option', { value: 'hell' }, 'hell'), el('option', { value: 'dunkel' }, 'dunkel'));
-    const setze = (v) => { document.documentElement.dataset.theme = v === 'dunkel' ? 'nacht' : 'wolke'; localStorage.setItem('vfx-oberflaeche', v); };
-    s.value = localStorage.getItem('vfx-oberflaeche') === 'dunkel' ? 'dunkel' : 'hell'; setze(s.value);
+    const s = el('select', {}, el('option', { value: 'dunkel' }, 'dunkel'), el('option', { value: 'hell' }, 'hell'));
+    const setze = (v) => { document.documentElement.dataset.theme = v === 'dunkel' ? 'nacht' : 'wolke'; localStorage.setItem('vfx-oberflaeche-wahl', v); };
+    s.value = localStorage.getItem('vfx-oberflaeche-wahl') === 'hell' ? 'hell' : 'dunkel'; setze(s.value);
     s.addEventListener('change', () => setze(s.value));
     return el('label', { class: 'zeile' }, el('span', {}, 'Oberfläche'), s);
   };
