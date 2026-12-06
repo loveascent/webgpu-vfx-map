@@ -6,3 +6,4 @@ __pycache__/
 # Fremder Code und fremde Dateien bleiben vorerst nur lokal (Auftrag 05.12.2026)
 vfx/partikel/
 lib/mlsmpm/
+lib/extern/

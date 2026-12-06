@@ -39,7 +39,9 @@ fn koppeln(@builtin(global_invocation_id) id: vec3u) {
 
   // Wand
   let kf = koerper_probe(K, feld, lin, x);
-  textureStore(rand_aus, c, vec4f(clamp(kf.r / h, -64.0, 64.0), kf.g, 0.0, 0.0));
+  // Boden der Karte (y = 0) ist ebenfalls Wand: Rauch bleibt darüber
+  let boden = x.y;
+  textureStore(rand_aus, c, vec4f(clamp(min(kf.r, boden) / h, -64.0, 64.0), select(kf.g, K.mat2.y, boden < kf.r), 0.0, 0.0));
 
   // Abtrag → Dampf + Staub + Strahl
   if (kf.b > 0.0 && kf.r > -0.5 * h && kf.r < 2.5 * h) {

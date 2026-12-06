@@ -25,7 +25,7 @@
 fn hash2(p: vec2f) -> f32 { return streu_01(streu_3u(vec3u(bitcast<vec2u>(p), 0u))); }   // Startversatz je Pixel
 
 // Ausgabe: (L, T) = Streulicht + Durchlässigkeit des Volumens, und die Szenentiefe, mit der gerechnet wurde (für das kantenerhaltende
-// Hochrechnen in bild/zeigen.wgsl). Das Volumen darf in kleinerer Auflösung als die Szene gerechnet werden.
+// Hochrechnen). Das Volumen darf in kleinerer Auflösung als die Szene gerechnet werden.
 struct VolAus { @location(0) lt: vec4f, @location(1) z: vec4f };
 
 @fragment fn volumen(i: VollbildAus) -> VolAus {

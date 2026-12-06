@@ -8,7 +8,9 @@ Alles in diesem Verzeichnis ist eigener Code (loveascent), aus diesen eigenen Pr
 GrassTiles (Halm-Formeln in `vfx/gras`), Artemisia-Glas (Hintergrund-Strömung in `vfx/nebelstroemung`), Atrium-Design-Kit (`kit/`), MLS-MPM-Flüssigkeit und Screen-Space-Wasser (`lib/mpm/`, `vfx/wasser`, `vfx/ozean`, `vfx/flow`: selbst aus Hu u. a. 2018, Stomakhin u. a. 2013, van der Laan u. a. 2009 und Green 2010 geschrieben).
 No third-party code or files are included. / Fremder Code und fremde Dateien sind nicht enthalten: Particles4All (matsuoka-601, MIT,
 `vfx/partikel/`) und die Himmelsbilder (Polyhaven, CC0, `lib/mlsmpm/cubemap/`) liegen vorerst nur lokal beim Autor (`.gitignore`). Ohne sie
-fehlt Particles4All im Katalog, und `lib/mpm/himmel.js` baut den Spiegelhimmel aus den eigenen Farben der Karte.
+fehlt Particles4All im Katalog, und `lib/mpm/himmel.js` baut den Spiegelhimmel aus den eigenen Farben der Karte. Ebenfalls nur lokal liegt Rapier
+(`lib/extern/rapier/`, dimforge, Apache-2.0, mit LICENSE) für die Starrkörper-Physik der schneidbaren Körper; ohne ihn trennt der Schnitt die
+Stücke weiterhin, sie fallen aber nicht. / Rapier (Apache-2.0) is likewise local only; without it cut pieces separate but do not fall.
 
 All other code in this repository is the author's own; no Epic/Unreal code and no GPL code is included.
 

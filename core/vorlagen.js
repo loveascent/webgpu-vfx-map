@@ -16,7 +16,7 @@ export const VORLAGEN = [
     async bauen(welt) {
       await neu(welt, [0, 1.5, 0], 0.05, 0.18, 11);
       await welt.spawn('gras', [2.4, 1.5, 0]);
-      await welt.spawn('laser', [-1.8, 1.9, 0], { ziel: 'naechster' });
+      await welt.spawn('laser', [-1.8, 1.9, 0], { ziel: 'naechster', an: 1 });
     } },
   { id: 'druck', name: 'Explosion trifft alles', info: 'Druckwelle biegt und stößt das Gras, bläst den Rauch zur Seite; die Hitze zündet.',
     async bauen(welt) {

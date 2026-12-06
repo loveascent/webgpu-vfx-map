@@ -82,10 +82,17 @@ fn koerper_verfolgen(K: Koerper, tex: texture_3d<f32>, smp: sampler, ro: vec3f, 
   }
   if (t1 < 0.0 || t0 > tmax) { return -1.0; }
   var t = max(t0, 0.0);
-  let eps = 0.35 * K.vol.mitte.w;
-  for (var k = 0; k < 160; k++) {
+  // Trefferschwelle nahe φ = 0: dieselbe Grenze wie „fest“ in Trennprüfung und Zielstrahl – sonst werden leere Zellen sichtbar
+  let eps = 0.05 * K.vol.mitte.w;
+  var tv = t; var dv = 0.0;
+  for (var k = 0; k < 200; k++) {
     let d = koerper_probe(K, tex, smp, ro + t * rd).r;
-    if (d < eps) { return t; }
+    if (d < eps) {
+      // Nulldurchgang zwischen den letzten beiden Proben linear nachführen (keine Stufen durch die Mindestschrittweite)
+      if (d < 0.0 && dv > 0.0) { return tv + (t - tv) * dv / (dv - d); }
+      return t;
+    }
+    tv = t; dv = d;
     t += max(d * 0.9, 0.25 * K.vol.mitte.w);
     if (t > min(t1, tmax)) { break; }
   }

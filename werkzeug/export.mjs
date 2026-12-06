@@ -14,8 +14,10 @@ export const EFFEKTE = {
   feuer: ['vfx/feuer/modul.js', 'm.FEUERBALL'], rauch: ['vfx/feuer/modul.js', 'm.RAUCHBALL'],
   flammenwerfer: pyro('flammenwerfer'), napalm: pyro('napalm'), explosion: pyro('explosion'), rakete: pyro('rakete'), atompilz: pyro('atompilz'),
   vulkan: pyro('vulkan'), nebel: pyro('nebel'), wolkenplanet: pyro('planet'), milch: pyro('tee'),
-  laser: ['vfx/laser/modul.js', 'm.default'], gasriese: ['vfx/gasriese/modul.js', 'm.default'], euler: ['vfx/euler/modul.js', 'm.default'], formelbuehne: ['vfx/formelbuehne/modul.js', 'm.default'], wasser: ['vfx/wasser/modul.js', 'm.default'], ozean: ['vfx/ozean/modul.js', 'm.default'], partikel: ['vfx/partikel/modul.js', 'm.default'], wasserkugel: ['vfx/wasserkugel/modul.js', 'm.default'], flow: ['vfx/flow/modul.js', 'm.default'], feuerstrahl: ['vfx/feuerstrahl/modul.js', 'm.default'], tasse: ['vfx/tasse/modul.js', 'm.default'], ereignis: ['vfx/ereignis/modul.js', 'm.default'], laserwand: ['vfx/laserwand/modul.js', 'm.default'], gitterfrei: ['vfx/gitterfrei/modul.js', 'm.default'], gras: ['vfx/gras/modul.js', 'm.default'], nebelstroemung: ['vfx/nebelstroemung/modul.js', 'm.default'], felsplanet: ['vfx/felsplanet/modul.js', 'm.default'],
+  laser: ['vfx/laser/modul.js', 'm.default'], angriff: ['vfx/laser/modul.js', 'm.default'], gasriese: ['vfx/gasriese/modul.js', 'm.default'], euler: ['vfx/euler/modul.js', 'm.default'], formelbuehne: ['vfx/formelbuehne/modul.js', 'm.default'], wasser: ['vfx/wasser/modul.js', 'm.default'], ozean: ['vfx/ozean/modul.js', 'm.default'], partikel: ['vfx/partikel/modul.js', 'm.default'], wasserkugel: ['vfx/wasserkugel/modul.js', 'm.default'], flow: ['vfx/flow/modul.js', 'm.default'], feuerstrahl: ['vfx/feuerstrahl/modul.js', 'm.default'], tasse: ['vfx/tasse/modul.js', 'm.default'], ereignis: ['vfx/ereignis/modul.js', 'm.default'], laserwand: ['vfx/laser/modul.js', 'm.default'], mond: ['vfx/koerper/modul.js', 'm.MOND'], wand: ['vfx/koerper/modul.js', 'm.WAND'], wuerfel: ['vfx/koerper/modul.js', 'm.WUERFEL'], gitterfrei: ['vfx/gitterfrei/modul.js', 'm.default'], gras: ['vfx/gras/modul.js', 'm.default'], nebelstroemung: ['vfx/nebelstroemung/modul.js', 'm.default'], felsplanet: ['vfx/felsplanet/modul.js', 'm.default'],
 };
+// Effekte, die ein Gegenstück mitbringen: art → [Gegenstück, Versatz]
+const DAZU = { angriff: ['wuerfel', [3.5, 0, -6]], laser: ['mond', [2.8, 1.6, 0]], laserwand: ['wand', [2.8, 0, 0]] };
 // Gerüst, in dem das Beispiel läuft (Gerät, Karte, Kamera, Reizbus)
 const GERUEST = ['core/geraet.js', 'core/welt.js'];
 const MUSTER = [
@@ -25,6 +27,7 @@ const MUSTER = [
   /\bhier\(\s*['"]([^'"]+\.(?:wgsl|js))['"]\s*\)/g,
   /new URL\(\s*['"]([^'"$]+\.(?:wgsl|js))['"]\s*,\s*import\.meta\.url/g,
   /(?:^|\n)\s*#include\s+"([^"]+)"/g,
+  /\bdatei:\s*['"]([^'"]+\.wgsl)['"]/g,
 ];
 
 export async function huelle(start) {
@@ -32,6 +35,8 @@ export async function huelle(start) {
   while (offen.length) {
     const p = resolve(offen.pop());
     if (dateien.has(p)) continue;
+    // Fremdteile unter lib/extern liegen nur lokal; ohne sie läuft der Effekt ohne Starrkörper-Physik
+    if (!existsSync(p) && rel(p).startsWith('lib/extern/')) continue;
     if (!existsSync(p)) throw new Error('Datei fehlt: ' + rel(p));
     dateien.add(p);
     const text = (await readFile(p, 'utf8')).replace(/^\s*\/\/(?!\s*#).*$/gm, '');
@@ -47,10 +52,13 @@ export async function huelle(start) {
   // Der MLS-MPM-Kern (lib/mpm) lädt seine Himmelsbilder zur Laufzeit per Name: ganzer Ordner mitnehmen
   if ([...dateien].some((d) => rel(d).startsWith('lib/mpm/')))
     for (const f of await readdir(join(WURZEL, 'lib/mlsmpm/cubemap')).catch(() => [])) dateien.add(join(WURZEL, 'lib/mlsmpm/cubemap', f));   // CC0-Bilder nur lokal
+  // Fremdteile nie ohne ihre Lizenz weitergeben
+  if ([...dateien].some((d) => rel(d).startsWith('lib/extern/rapier/'))) dateien.add(join(WURZEL, 'lib/extern/rapier/LICENSE'));
   return [...dateien].sort();
 }
 
-const beispiel = (art, datei, ausdruck) => `<!doctype html>
+const eintrag = (art, extra = '') => `{ art: '${art}', name: '${art}', laden: () => import('./${EFFEKTE[art][0]}').then((m) => ${EFFEKTE[art][1]})${extra} }`;
+const beispiel = (art) => `<!doctype html>
 <meta charset="utf-8">
 <title>VFX „${art}“ einzeln</title>
 <style>html,body{margin:0;height:100%;background:#05070b}canvas{width:100%;height:100%;display:block}</style>
@@ -60,7 +68,7 @@ const beispiel = (art, datei, ausdruck) => `<!doctype html>
   import { weltStarten } from './core/welt.js';
   const canvas = document.getElementById('c');
   const geraet = await geraetStarten(canvas);
-  const welt = weltStarten(geraet, canvas, [{ art: '${art}', name: '${art}', laden: () => import('./${datei}').then((m) => ${ausdruck}) }]);
+  const welt = weltStarten(geraet, canvas, [${DAZU[art] ? eintrag(art, `, dazu: [{ art: '${DAZU[art][0]}', versatz: [${DAZU[art][1]}] }]`) + ', ' + eintrag(DAZU[art][0]) : eintrag(art)}]);
   const effekt = await welt.spawn('${art}');
   Object.assign(welt.kam, { ziel: [...effekt.pos], abstand: Math.max(effekt.radius * 4.4, 3.2), flug: null });
   let z = null;
@@ -81,11 +89,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(a.padEnd(14), String(eigen.length).padStart(3), 'Dateien', String(zeilen).padStart(5), 'Zeilen ·', fremd.join(' '));
     }
   } else if (EFFEKTE[art] && ziel) {
-    const [datei, ausdruck] = EFFEKTE[art], dateien = await huelle([datei, ...GERUEST]), aus = resolve(ziel);
+    const dateien = await huelle([EFFEKTE[art][0], ...(DAZU[art] ? [EFFEKTE[DAZU[art][0]][0]] : []), ...GERUEST]), aus = resolve(ziel);
     for (const f of dateien) { const z = join(aus, rel(f)); await mkdir(dirname(z), { recursive: true }); await copyFile(f, z); }
     await copyFile(join(WURZEL, 'server.mjs'), join(aus, 'server.mjs'));
     await copyFile(join(WURZEL, 'LICENSE'), join(aus, 'LICENSE')); await copyFile(join(WURZEL, 'NOTICE.md'), join(aus, 'NOTICE.md'));
-    await writeFile(join(aus, 'index.html'), beispiel(art, datei, ausdruck));
+    await writeFile(join(aus, 'index.html'), beispiel(art));
     console.log(`${art}: ${dateien.length} Dateien → ${aus}\nStart:  node server.mjs   (im Zielordner)`);
   } else {
     console.log('Aufruf: node werkzeug/export.mjs <' + Object.keys(EFFEKTE).join('|') + '> <zielordner>   oder: liste');

@@ -6,6 +6,7 @@ import { gpuAusGeraet, bildSchleife } from '../lib/kern/gpu.js';
 import { erstelleBildkette } from './bildkette.js';
 import { OrbitKamera } from './kamera.js';
 import { reizeFuer, beschreibe, abstand, windBei } from './reize.js';
+import { erstelleTeilchen } from '../lib/teilchen/teilchen.js';
 
 export const BODEN = 0, KARTE = 28;
 const MAX_MESSEN = 24;
@@ -27,13 +28,17 @@ export function weltStarten(geraet, canvas, katalog) {
   const instanzen = [];
   const module = new Map();          // art → geladenes Modul (nur was je gespawnt wurde)
   const einstellungen = { stufe: 'mittel', schwerkraft: 9.8, koppeln: true, maxFps: 60, skala: 1, pause: false,
-    sonneAz: 55, sonneHoehe: 38, sonneStaerke: 1, licht: 'Atelier' };
+    sonneAz: 55, sonneHoehe: 38, sonneStaerke: 1, licht: 'Atelier', leuchten: 1, massstab: true };
+  let teilchen = null, bildNr = 0;
   const licht = () => {
     const a = einstellungen.sonneAz * Math.PI / 180, h = einstellungen.sonneHoehe * Math.PI / 180, c = Math.cos(h);
     return { richtung: [c * Math.cos(a), Math.sin(h), -c * Math.sin(a)], staerke: einstellungen.sonneStaerke, ...LICHT[einstellungen.licht] };
   };
   const welt = { geraet, kam, instanzen, module, einstellungen, katalog, licht, gewaehlt: null, reize: [], schmutzig: true,
-    fps: 0, uebergabenJeSekunde: 0, gpuMs: new Map(), zuhoerer: new Set(), zeiger: { x: 0.5, y: 0.5, vx: 0, vy: 0, strahl: null }, greift: false };
+    fps: 0, uebergabenJeSekunde: 0, gpuMs: new Map(), zuhoerer: new Set(), zeiger: { x: 0.5, y: 0.5, vx: 0, vy: 0, strahl: null }, greift: false,
+    zielen: { an: false, feuert: false }, laser: null, stand: 0,
+    hand: { werkzeug: 'schneiden', druck: false } };   // Waffenleiste (Schneiden/Zeichnen/Angriff/Greifen); druck = Maus hält Feuer
+     // stand: zählt Änderungen an festen Körpern (Fallen neu prüfen)
   const melde = (was) => welt.zuhoerer.forEach((f) => f(was));
   welt.schmutz = () => { welt.schmutzig = true; };
 
@@ -46,13 +51,24 @@ export function weltStarten(geraet, canvas, katalog) {
       get stufe() { return einstellungen.stufe; }, get sonne() { return licht().richtung; }, get licht() { return licht(); },
       get greift() { return welt.greift && welt.gewaehlt === huelle.ref; },
       schwerkraft: () => einstellungen.schwerkraft,
+      get bildNr() { return bildNr; },
+      /** gemeinsame Funken und Staub (entstehen beim ersten Gebrauch) */
+      teilchen: () => (teilchen ??= erstelleTeilchen(geraet, kette)),
+      get hand() { return welt.hand; },
       andere: () => instanzen.filter((i) => i.id !== huelle.id),
       reizeFuer(mitte, halb, max) {
         const l = einstellungen.koppeln ? reizeFuer(welt.reize, huelle.id, mitte, halb, max) : [];
         if (huelle.ref) huelle.ref.empfangen = l;
         return l;
       },
-      menueNeu: () => melde('panel') };
+      menueNeu: () => melde('panel'),
+      get zielen() { return welt.zielen; },
+      get stand() { return welt.stand; },
+      geaendert: () => { welt.stand++; welt.schmutz(); },
+      /** der Laser, den die Maus im Zielmodus führt: der zuletzt gewählte, sonst der erste */
+      aktiverLaser: () => (instanzen.includes(welt.laser) ? welt.laser : instanzen.find((i) => i.istLaser)),
+      teile: (eltern, vorgabe) => welt.teile(eltern, vorgabe),
+      weg: (b) => welt.entferne(b) };
   }
 
   /** Effekt aus dem Katalog setzen. Lädt seinen Code erst jetzt. Spawns laufen nacheinander. */
@@ -72,16 +88,41 @@ export function weltStarten(geraet, canvas, katalog) {
     const ort = pos ? [...pos] : freierOrt(modul.platz ?? modul.radius * 1.3);
     let b;
     d.pushErrorScope('validation');
-    try { b = await modul.erzeuge(raum, { id, name: `${eintrag.name} ${id}`, pos: [ort[0], 0, ort[2]], S: werte, ...(eintrag.vorgabe ?? {}) }); }
+    try { b = await modul.erzeuge(raum, { id, name: `${eintrag.name} ${id}`, pos: [ort[0], 0, ort[2]], ...(eintrag.vorgabe ?? {}), S: { ...eintrag.vorgabe?.S, ...werte } }); }
     finally { const f = await d.popErrorScope(); if (f) geraet.fehler.push(`${eintrag.name}: ${f.message.split('\n')[0]}`); }
     huelle.ref = b;
     Object.assign(b, { id, art, eintrag, modul, raum, empfaengt: '', empfangen: [], msCpu: 0 });
     b.name ??= `${eintrag.name} ${id}`; b.vel ??= [0, 0, 0]; b.physik ??= true; b.stufe ??= 'global';
-    b.pos[1] = pos ? Math.max(pos[1], BODEN + b.radius) : BODEN + b.radius + (modul.hoehe ?? 0);
+    b.pos[1] = pos ? Math.max(pos[1], BODEN + b.radius) : BODEN + b.radius + (eintrag.hoehe ?? modul.hoehe ?? 0);
     b.start = [...b.pos];
-    instanzen.push(b); welt.gewaehlt = b; welt.schmutz(); melde('liste');
+    instanzen.push(b); welt.gewaehlt = b; if (b.istLaser) welt.laser = b; welt.stand++; welt.schmutz(); melde('liste');
+    // Katalogeinträge mit Gegenstück (Laser + Körper): nur beim Setzen aus dem Katalog (ohne Ort und Werte)
+    if (!pos && !werte && eintrag.dazu) {
+      let erstes = null;
+      for (const z of eintrag.dazu) erstes ??= await spawnJetzt(z.art, [b.pos[0] + z.versatz[0], z.versatz[1], b.pos[2] + z.versatz[2]], z.werte ?? {});
+      welt.gewaehlt = b;
+      if (eintrag.blick && erstes) {   // Szene gleich ins Bild rücken; nichts ausgewählt, damit keine Karte davorliegt
+        kam.loese(); Object.assign(kam, eintrag.blick, { ziel: [erstes.pos[0] - 0.4, erstes.pos[1] * 0.8, erstes.pos[2] + 1] }); welt.gewaehlt = null;
+      }
+      melde('liste');
+    }
     return b;
   }
+  /** Abgetrenntes Stück eines Körpers als eigene Instanz (gleiche Art, Auswahl bleibt) */
+  welt.teile = (eltern, vorgabe) => {
+    const auftrag = warteschlange.then(async () => {
+      if (!instanzen.includes(eltern)) return null;
+      const id = ++zaehler, huelle = { id, ref: null }, raum = raumFuer(huelle);
+      const b = await eltern.modul.erzeuge(raum, { ...vorgabe, id, name: `${eltern.eintrag.name} ${id} (Stück)` });
+      huelle.ref = b;
+      Object.assign(b, { id, art: eltern.art, eintrag: eltern.eintrag, modul: eltern.modul, raum, empfaengt: '', empfangen: [], msCpu: 0 });
+      b.vel ??= [0, 0, 0]; b.physik = eltern.physik; b.stufe = eltern.stufe; b.start = [...b.pos];
+      instanzen.push(b); welt.stand++; welt.schmutz(); melde('liste');
+      return b;
+    });
+    warteschlange = auftrag.catch(() => {});
+    return auftrag;
+  };
   function freierOrt(platz) {
     const z = [kam.ziel[0], kam.ziel[2]];
     for (let ring = 0; ring < 10; ring++) for (let n = 0; n < Math.max(1, ring * 6); n++) {
@@ -93,15 +134,15 @@ export function weltStarten(geraet, canvas, katalog) {
   }
   welt.entferne = async (b) => {
     const n = instanzen.indexOf(b); if (n < 0) return;
-    instanzen.splice(n, 1); if (welt.gewaehlt === b) welt.gewaehlt = null;
+    instanzen.splice(n, 1); if (welt.gewaehlt === b) welt.gewaehlt = null; welt.stand++;
     welt.reize = welt.reize.filter((z) => z.von !== b.id); welt.gpuMs.delete(b.id); welt.schmutz(); melde('liste');
     try { await b.vorFrei?.(); await d.queue.onSubmittedWorkDone(); b.frei(); } catch (e) { console.warn('frei:', e); }
     await d.queue.onSubmittedWorkDone();
     for (const r of b.raum.gpu.verfolgt) { try { r.destroy(); } catch { /* schon weg */ } }
     b.raum.gpu.verfolgt.clear();
   };
-  welt.leeren = async () => { for (const b of [...instanzen]) await welt.entferne(b); };
-  welt.waehle = (b) => { welt.gewaehlt = b; welt.schmutz(); melde('liste'); };
+  welt.leeren = async () => { for (const b of [...instanzen]) await welt.entferne(b); teilchen?.leeren(); };
+  welt.waehle = (b) => { welt.gewaehlt = b; if (b?.istLaser) welt.laser = b; welt.schmutz(); melde('liste'); };
 
   // ---------- GPU-Zeit je Effekt (timestamp-query): Marken vor und nach der Arbeit jeder Instanz ----------
   let mess = null;
@@ -125,7 +166,9 @@ export function weltStarten(geraet, canvas, katalog) {
     const dpr = Math.min(devicePixelRatio, 1.5) * einstellungen.skala;
     const W = Math.max(16, Math.round(canvas.clientWidth * dpr)), H = Math.max(16, Math.round(canvas.clientHeight * dpr));
     const neuGross = `${W}x${H}` !== groesseAlt;
-    const bewegt = !einstellungen.pause && instanzen.some((i) => i.physik);
+    // ruht(): ein Effekt, der gerade nichts zu rechnen hat (kalter Körper, ausgeschalteter Laser ohne Rauch), hält die Karte nicht wach
+    const bewegt = !einstellungen.pause && (instanzen.some((i) => i.physik && !i.ruht?.()) || !!teilchen?.lebt());
+    if (bewegt) bildNr++;
     const kamNeu = kam.geaendert();
     if (!erzwungen && !bewegt && !kamNeu && !neuGross && !welt.schmutzig && !welt.greift) return false;   // Ruhe: keine GPU-Arbeit
     welt.schmutzig = false;
@@ -161,7 +204,9 @@ export function weltStarten(geraet, canvas, katalog) {
     const abst = (b) => Math.hypot(...b.pos.map((x, i) => x - k.pos[i]));
     const sortiert = [...instanzen].sort((a, c) => abst(c) - abst(a));
     const messen = mess && mess.frei && sortiert.length > 0 && ++mess.takt % 12 === 0;
-    const bilder = [], ids = [];
+    const schichten = [], ids = [];
+    const fehlschlag = (b, e) => { console.error(b.name, e); geraet.fehler.push(`${b.name}: ${e.message}`); b.physik = false; welt.entferne(b); };
+    // 1. rechnen (und eigene Effektbilder zeichnen)
     sortiert.forEach((b, i) => {
       const mit = messen && i < MAX_MESSEN;
       if (mit) { marke(i * 2, false); ids.push(b.id); }
@@ -173,17 +218,39 @@ export function weltStarten(geraet, canvas, katalog) {
         const tex = b.zeichne(enc, k, W, H);
         d.queue.submit([enc.finish()]);
         b.nachAbgabe?.();
-        if (tex) bilder.push([tex, !!b.anzeigeWerte]);
+        if (tex) schichten.push({ tex, anzeige: !!b.anzeigeWerte, mitte: b.pos, radius: b.halb ? Math.max(...b.halb) : b.radius });
         if (einstellungen.pause) b.physik = gemerkt;
-      } catch (e) { console.error(b.name, e); geraet.fehler.push(`${b.name}: ${e.message}`); b.physik = false; welt.entferne(b); }
+      } catch (e) { fehlschlag(b, e); }
       b.msCpu += (performance.now() - t0 - b.msCpu) * 0.1;
       if (mit) marke(i * 2 + 1, true);
     });
 
+    // 2. gemeinsame Ebene: Himmel und Raster, dann alle festen Gegenstände mit Abstand je Bildpunkt
+    const strahlen = instanzen.flatMap((b) => b.strahlen?.() ?? []);
+    const grund = d.createCommandEncoder({ label: 'Grund und Festkörper' });
+    kette.bildbeginn(k, strahlen);
+    const werfer = instanzen.filter((b) => b.zeichneSchatten);
+    kette.schatten(grund, licht().richtung, kam.ziel, werfer.length > 0, (pass) => { for (const b of werfer) b.zeichneSchatten(pass, kette); });
+    kette.himmel(grund, k, licht());
+    kette.fest(grund, (pass) => { for (const b of instanzen) b.zeichneFest?.(pass, kette); });
+    d.queue.submit([grund.finish()]);
+    // 3. Bilder, die an festen Gegenständen enden müssen (Rauch der Laser)
+    for (const b of sortiert) {
+      if (!b.zeichneNach) continue;
+      try {
+        const e = d.createCommandEncoder({ label: b.name + ' Rauchbild' });
+        schichten.push(...b.zeichneNach(e, kette, W, H));
+        d.queue.submit([e.finish()]);
+      } catch (f) { fehlschlag(b, f); }
+    }
+
+    // 4. Effekte von fern nach nah darüber, dann die Laserstrahlen
     const enc = d.createCommandEncoder({ label: 'zusammensetzen' });
-    kette.himmel(enc, k, licht());
-    for (const [tex, anzeige] of bilder) kette.einblenden(enc, tex, anzeige);
-    kette.ausgeben(enc, geraet.ctx.getCurrentTexture().createView());
+    const fern = (s) => Math.hypot(...s.mitte.map((x, i) => x - k.pos[i]));
+    for (const s of schichten.sort((a, c) => fern(c) - fern(a))) kette.einblenden(enc, s);
+    if (strahlen.length) kette.strahlen(enc);
+    teilchen?.bild(enc, einstellungen.pause ? 0 : dt, einstellungen.schwerkraft, licht());
+    kette.ausgeben(enc, geraet.ctx.getCurrentTexture().createView(), einstellungen.leuchten);
     if (messen) { enc.resolveQuerySet(mess.satz, 0, ids.length * 2, mess.auf, 0); enc.copyBufferToBuffer(mess.auf, 0, mess.lesen, 0, ids.length * 16); }
     d.queue.submit([enc.finish()]);
     if (messen) {

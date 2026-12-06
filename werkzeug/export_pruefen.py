@@ -6,7 +6,7 @@ try: sys.stdout.reconfigure(encoding="utf-8")
 except Exception: pass
 W = pathlib.Path(__file__).resolve().parent.parent
 ARGS = ["--enable-unsafe-webgpu", "--force_high_performance_gpu", "--ignore-gpu-blocklist", "--mute-audio"]
-ARTEN = "feuer rauch flammenwerfer napalm explosion rakete atompilz vulkan nebel wolkenplanet milch laser laserwand gitterfrei ereignis gasriese euler formelbuehne wasser ozean partikel wasserkugel flow feuerstrahl tasse gras nebelstroemung felsplanet".split()
+ARTEN = "angriff feuer rauch flammenwerfer napalm explosion rakete atompilz vulkan nebel wolkenplanet milch laser laserwand gitterfrei ereignis gasriese euler formelbuehne wasser ozean partikel wasserkugel flow feuerstrahl tasse gras nebelstroemung felsplanet mond wand wuerfel".split()
 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 schlecht = 0
 with sync_playwright() as p:
@@ -26,7 +26,7 @@ with sync_playwright() as p:
             pg.on("response", lambda r: fehler.append(f"{r.status} {r.url}") if r.status >= 400 else None)
             pg.goto(f"http://127.0.0.1:{port}/")
             try:
-                pg.wait_for_function("!!window.__welt && window.__welt.instanzen.length === 1", timeout=60000)
+                pg.wait_for_function(f"!!window.__welt && window.__welt.instanzen.length === {2 if art in ('angriff', 'laser', 'laserwand') else 1}", timeout=60000)
                 if "nvidia" not in pg.evaluate("window.__welt.geraet.name").lower(): sys.exit("keine NVIDIA")
                 pg.wait_for_timeout(3000)
                 fehler += pg.evaluate("window.__welt.geraet.fehler.slice(0, 3)")

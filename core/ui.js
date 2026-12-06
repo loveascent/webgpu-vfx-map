@@ -21,7 +21,7 @@ async function start() {
     meldung('');
   }
   const welt = weltStarten(geraet, canvas, KATALOG);
-  bauKatalog(welt); bauWeltRegler(welt); bauVorlagen(welt); bedienung(welt); menues(welt); karteZiehbar();
+  bauKatalog(welt); bauWeltRegler(welt); bauVorlagen(welt); bedienung(welt); menues(welt); karteZiehbar(); effektFenster(); zielmodus(welt); waffenLeiste(welt);
   welt.kam.beiBindung = () => bindungZeigen(welt);
   welt.zuhoerer.add((was) => {
     if (was === 'liste') { bindungPflegen(welt); bauListe(welt); bauAuswahl(welt); }
@@ -29,7 +29,7 @@ async function start() {
     if (was === 'status') { statusZeigen(welt); }
   });
   bauListe(welt); bauAuswahl(welt); statusZeigen(welt);
-  const ueberlagern = () => { zeichneAuswahl(welt); karteFuehren(welt); requestAnimationFrame(ueberlagern); };
+  const ueberlagern = () => { zeichneAuswahl(welt); effekteFuehren(); karteFuehren(welt); requestAnimationFrame(ueberlagern); };
   requestAnimationFrame(ueberlagern);
   window.__vfx = { welt, geraet, vorlage: (id) => VORLAGEN.find((v) => v.id === id).bauen(welt) };
   const vorlage = q.get('vorlage');
@@ -50,10 +50,21 @@ function bauKatalog(welt) {
     box.append(el('div', { class: 'gruppenname' }, gruppe));
     box.append(el('div', { class: 'kacheln' }, ...KATALOG.filter((k) => k.gruppe === gruppe).map((k) => {
       const b = el('button', { class: 'knopf', 'data-art': k.art, 'data-such': `${k.name} ${k.info} ${gruppe}`.toLowerCase(),
-        onclick: async () => { await setze(welt, k.art, b); menueZu(); } }, '+ ' + k.name, el('small', {}, k.info));
+        onclick: () => setze(welt, k.art, b) },      // das Menü bleibt offen: mehrere Effekte hintereinander wählen
+        ...(k.nurLokal ? [] : [el('img', { class: 'vorschau', src: new URL(`../vorschau/${k.art}.jpg`, import.meta.url).href, loading: 'lazy', alt: '', onerror: (e) => e.target.remove() })]),
+        el('span', { class: 'kopf' }, '+ ' + k.name, el('span', { class: 'zaehler' })), el('small', {}, (k.modell ? 'Modell (nicht im echten Maßstab) · ' : '') + k.info));
       return b;
     })));
   }
+  // Zähler „2× auf der Karte“ an jeder Kachel, auch nach dem Entfernen
+  const zaehlen = () => {
+    for (const b of box.querySelectorAll('.knopf[data-art]')) {
+      const z = welt.instanzen.filter((i) => i.art === b.dataset.art && !i.stamm).length;
+      b.querySelector('.zaehler').textContent = z ? `${z}× auf der Karte` : '';
+      b.classList.toggle('da', z > 0);
+    }
+  };
+  welt.zuhoerer.add((was) => { if (was === 'liste') zaehlen(); });
   // Fremdcode liegt nur lokal (nicht im Repo): solche Einträge nur zeigen, wenn ihre Datei da ist
   for (const k of KATALOG.filter((k) => k.nurLokal)) {
     const b = box.querySelector(`[data-art="${k.art}"]`); b.hidden = true; b.dataset.fehlt = '1';
@@ -73,14 +84,33 @@ function bauKatalog(welt) {
 /** Menüs der Leiste: immer nur eines offen; Klick in die Karte oder Esc schließt */
 const menueZu = (ausser) => { for (const d of document.querySelectorAll('.menue[open]')) if (d !== ausser) d.open = false; };
 function menues(welt) {
-  for (const d of document.querySelectorAll('.menue')) d.addEventListener('toggle', () => {
-    if (d.open) { menueZu(d); if (d.dataset.menue === 'effekt') setTimeout(() => $('#suche').focus(), 0); }
-  });
+  for (const d of document.querySelectorAll('.menue')) d.addEventListener('toggle', () => { if (d.open) menueZu(d); });
   canvas.addEventListener('pointerdown', () => menueZu());
   addEventListener('keydown', (e) => { if (e.key === 'Escape') menueZu(); });
   const pk = $('#pause-knopf');
   pk.onclick = () => { welt.einstellungen.pause = !welt.einstellungen.pause; const h = $('[data-welt="pause"]'); if (h) h.checked = welt.einstellungen.pause; welt.schmutz(); };
   const zeigen = () => { const an = welt.einstellungen.pause; pk.classList.toggle('an', an); pk.textContent = an ? '▶ Weiter' : '⏸ Pause'; requestAnimationFrame(zeigen); };
+  zeigen();
+}
+
+/** Zielmodus: Knopf nur, wenn ein Laser auf der Karte ist; Taste L schaltet, Esc beendet */
+function zielmodus(welt) {
+  const knopf = $('#ziel-knopf'), z = welt.zielen;
+  const schalte = (an) => { z.an = an && !!welt.instanzen.some((i) => i.istLaser); z.feuert = false; welt.schmutz(); };
+  knopf.onclick = () => schalte(!z.an);
+  addEventListener('keydown', (e) => {
+    if (e.target.closest?.('input, select, textarea') || e.ctrlKey || e.metaKey) return;
+    if (e.key.toLowerCase() === 'l') schalte(!z.an);
+    if (e.key === 'Escape') schalte(false);
+  });
+  addEventListener('blur', () => { z.feuert = false; });
+  const zeigen = () => {
+    const da = welt.instanzen.some((i) => i.istLaser);
+    if (!da && z.an) schalte(false);
+    knopf.hidden = !da; knopf.classList.toggle('an', z.an); canvas.classList.toggle('zielt', z.an);
+    document.body.classList.toggle('zielmodus', z.an);
+    requestAnimationFrame(zeigen);
+  };
   zeigen();
 }
 
@@ -222,8 +252,12 @@ function andockenZeigen() {
 function karteKnopf() { karte.modus = karte.modus === 'folgt' ? 'rechts' : 'folgt'; karteMerken(); andockenZeigen(); }
 
 /** Ziehen am Kartenkopf (nicht an Knöpfen): frei ablegen, nah am linken/rechten Rand andocken. Größe aus CSS resize merken. */
-function karteZiehbar() {
-  const seite = $('#rechts'); let zug = null;
+function karteZiehbar() { ziehbar($('#rechts'), karte, karteMerken, andockenZeigen); }
+
+/** Gemeinsam für Feintuning-Karte und Effektfenster: am Kopf ziehen (st.modus = 'frei', Lage st.x/st.y), nah am Rand rastet es
+    links/rechts ein, Größe (CSS resize) bleibt in st.b/st.h. `merken` speichert, `nachher` frischt die Knöpfe auf. */
+function ziehbar(seite, st, merken, nachher) {
+  let zug = null;
   seite.addEventListener('pointerdown', (e) => {
     if (!e.target.closest('.auswahl-kopf') || e.target.closest('button, input, select, a') || matchMedia(SCHMAL).matches) return;
     const b = seite.getBoundingClientRect();
@@ -231,22 +265,60 @@ function karteZiehbar() {
   });
   seite.addEventListener('pointermove', (e) => {
     if (!zug || (zug.x0 !== undefined && Math.hypot(e.clientX - zug.x0, e.clientY - zug.y0) < 4)) return;
-    zug.x0 = undefined; karte.modus = 'frei';
-    karte.x = Math.max(0, Math.min(innerWidth - 80, e.clientX - zug.dx)); karte.y = Math.max(0, Math.min(innerHeight - 60, e.clientY - zug.dy));
+    zug.x0 = undefined; st.modus = 'frei';
+    st.x = Math.max(0, Math.min(innerWidth - 80, e.clientX - zug.dx)); st.y = Math.max(0, Math.min(innerHeight - 60, e.clientY - zug.dy));
     seite.classList.toggle('rastet-links', e.clientX < 40); seite.classList.toggle('rastet-rechts', e.clientX > innerWidth - 40);
   });
   const los = (e) => {
     if (!zug) return; zug = null; seite.classList.remove('zieht', 'rastet-links', 'rastet-rechts');
-    if (karte.modus !== 'frei') return;                                         // nur geklickt, nicht gezogen
-    if (e.clientX < 40) karte.modus = 'links'; else if (e.clientX > innerWidth - 40) karte.modus = 'rechts';
-    karteMerken(); andockenZeigen();
+    if (st.modus !== 'frei') return;                                         // nur geklickt, nicht gezogen
+    if (e.clientX < 40) st.modus = 'links'; else if (e.clientX > innerWidth - 40) st.modus = 'rechts';
+    merken(); nachher();
   };
   seite.addEventListener('pointerup', los); seite.addEventListener('pointercancel', los);
-  if (karte.b) { seite.style.width = karte.b + 'px'; seite.style.height = karte.h + 'px'; }
+  if (st.b) { seite.style.width = st.b + 'px'; seite.style.height = st.h + 'px'; }
   new ResizeObserver(() => {                                   // nur echte Größenänderung durch den Nutzer merken (Inline-Maße von resize)
-    if (!seite.style.width || seite.hidden) return;
-    karte.b = Math.round(seite.offsetWidth); karte.h = Math.round(seite.offsetHeight); karteMerken();
+    if (!seite.style.width || seite.hidden || seite.classList.contains('eingeklappt')) return;
+    st.b = Math.round(seite.offsetWidth); st.h = Math.round(seite.offsetHeight); merken();
   }).observe(seite);
+}
+
+/** Effektauswahl als Seitenfenster (Standard: links angedockt): ＋ Effekte in der Leiste klappt es ein und aus; ▾ klappt nur den Inhalt zu;
+    am Kopf ziehen: frei ablegen, am Rand einrasten (links/rechts). Lage, Größe und Zustand bleiben gespeichert. */
+const EFFEKTE_SCHLUESSEL = 'vfx-effekte';
+const effekte = (() => { try { return { modus: 'links', offen: !matchMedia(SCHMAL).matches, zu: false, ...JSON.parse(localStorage.getItem(EFFEKTE_SCHLUESSEL) ?? '{}') }; } catch { return { modus: 'links', offen: true, zu: false }; } })();
+const belegt = { l: 0, r: 0 };      // Breite, die das Effektfenster am linken/rechten Rand einnimmt (die Karte weicht aus)
+const effekteMerken = () => localStorage.setItem(EFFEKTE_SCHLUESSEL, JSON.stringify(effekte));
+function effektFenster() {
+  const seite = $('#links'), knopf = $('#effekt-knopf');
+  const zeigen = () => {
+    seite.hidden = !effekte.offen; knopf.classList.toggle('an', effekte.offen);
+    seite.classList.toggle('eingeklappt', effekte.zu);
+    const d = seite.querySelector('[data-kopf="seite"]'), k = seite.querySelector('[data-kopf="klappen"]');
+    const rechts = effekte.modus === 'rechts';
+    d.textContent = rechts ? '⇤' : '⇥'; d.title = rechts ? 'links andocken (oder am Kopf ziehen und irgendwo ablegen)' : 'rechts andocken (oder am Kopf ziehen und irgendwo ablegen)';
+    k.textContent = effekte.zu ? '▸' : '▾'; k.title = effekte.zu ? 'ausklappen' : 'einklappen';
+  };
+  const setze = (offen) => { effekte.offen = offen; effekteMerken(); zeigen(); if (offen && !effekte.zu) setTimeout(() => $('#suche').focus(), 0); };
+  knopf.onclick = () => setze(!effekte.offen);
+  seite.querySelector('[data-kopf="zu"]').onclick = () => setze(false);
+  seite.querySelector('[data-kopf="klappen"]').onclick = () => { effekte.zu = !effekte.zu; effekteMerken(); zeigen(); };
+  seite.querySelector('[data-kopf="seite"]').onclick = () => { effekte.modus = effekte.modus === 'rechts' ? 'links' : 'rechts'; effekteMerken(); zeigen(); };
+  ziehbar(seite, effekte, effekteMerken, zeigen);
+  zeigen();
+}
+/** Jedes Bild: Lage des Effektfensters (angedockt oder frei) und der Platz, den es am Rand belegt */
+function effekteFuehren() {
+  const seite = $('#links'); belegt.l = belegt.r = 0;
+  if (seite.hidden) return;
+  const schmal = matchMedia(SCHMAL).matches, modus = schmal ? 'links' : effekte.modus;
+  seite.classList.toggle('angedockt-links', modus === 'links'); seite.classList.toggle('angedockt', modus === 'rechts');
+  if (modus === 'frei') {
+    const oben = $('#leiste').getBoundingClientRect().bottom + 10;
+    const y = Math.max(oben, Math.min(innerHeight - 60, effekte.y ?? oben));
+    seite.style.left = Math.max(0, Math.min(innerWidth - 80, effekte.x ?? 20)) + 'px'; seite.style.top = y + 'px'; seite.style.maxHeight = (innerHeight - y - 10) + 'px';   // bleibt im Bild
+  } else { seite.style.left = ''; seite.style.top = ''; seite.style.maxHeight = ''; if (!schmal) belegt[modus === 'links' ? 'l' : 'r'] = seite.offsetWidth + 10; }
+  document.documentElement.style.setProperty('--links-belegt', belegt.l + 'px'); document.documentElement.style.setProperty('--rechts-belegt', belegt.r + 'px');
 }
 
 function karteFuehren(welt) {
@@ -261,7 +333,7 @@ function karteFuehren(welt) {
   if (modus === 'folgt') {
     const rechtsFrei = w - c[0] >= c[0] * 0.75;                                                      // rechts, solange dort genug Platz ist
     let x = rechtsFrei ? c[0] + r * 1.4 + 80 : c[0] - r * 1.4 - 80 - kb;
-    x = Math.max(rand, Math.min(w - kb - rand, x));
+    x = Math.max(rand + belegt.l, Math.min(w - kb - rand - belegt.r, x));
     let y = Math.max(oben, Math.min(h - kh - rand, c[1] - 90));
     if (!kartePos) kartePos = [x, y];
     kartePos[0] += (x - kartePos[0]) * 0.18; kartePos[1] += (y - kartePos[1]) * 0.18;               // weich folgen statt springen
@@ -325,17 +397,94 @@ function bauWeltRegler(welt) {
     return el('label', { class: 'zeile' }, el('span', {}, 'Oberfläche'), s);
   };
   box.append(el('div', { class: 'gruppe-koerper' },
-    haken('Effekte wirken aufeinander', 'koppeln'), haken('Alles anhalten', 'pause'),
+    haken('Effekte wirken aufeinander', 'koppeln'), haken('Alles anhalten', 'pause'), haken('Maßlatte (Größenvergleich, 1,8 m)', 'massstab'),
     wahl('Qualität', 'stufe', ['niedrig', 'mittel', 'hoch', 'ultra'], () => welt.schmutz()),
     wahl('Lichtstimmung', 'licht', Object.keys(LICHT)),
     oberflaeche(),
     regler('Sonne: Richtung (°)', 'sonneAz', 0, 360, 1), regler('Sonne: Höhe (°)', 'sonneHoehe', 2, 90, 1), regler('Sonne: Stärke', 'sonneStaerke', 0, 3, 0.05),
-    regler('Schwerkraft (m/s²)', 'schwerkraft', 0, 20, 0.1), regler('Bildauflösung (×)', 'skala', 0.4, 1, 0.05),
+    regler('Schwerkraft (m/s²)', 'schwerkraft', 0, 20, 0.1), regler('Bildauflösung (×)', 'skala', 0.4, 1, 0.05), regler('Leuchten (Bloom)', 'leuchten', 0, 3, 0.05),
     el('button', { class: 'knopf klein', onclick: () => welt.leeren() }, 'Karte leeren')));
 }
 
 function bauVorlagen(welt) {
   $('#vorlagen').append(...VORLAGEN.map((v) => el('button', { class: 'knopf klein', title: v.info, 'data-vorlage': v.id, onclick: () => v.bauen(welt) }, v.name)));
+}
+
+/** Waffenleiste (unten, nur wenn eine Waffe auf der Karte ist): Werkzeug der linken Maustaste, Waffe, Voreinstellungen, die drei
+    wichtigen Regler. Alles Weitere steht im Feintuning der Waffe unter „Fein“. */
+const WERKZEUGE = [['schneiden', '✂ Schneiden', 'auf einem Körper drücken und ziehen: der Strahl schneidet der Maus nach'],
+  ['zeichnen', '✏ Zeichnen', 'Linie oder Muster auf den Körper malen – beim Loslassen fährt der Strahl sie ab'],
+  ['angriff', '🎯 Angriff', 'Körper anklicken: Muster, Runde um Runde, bis er zerlegt ist'],
+  ['greifen', '✋ Greifen', 'Körper und Brocken ziehen und werfen']];
+const VORGABEN = [['Skalpell', 'ritzt: dünn, 35 cm tief, ohne Rückstoß', { tiefe: 0.35, breite: 0.02, stoss: 0 }],
+  ['Trennschnitt', 'dünn und ganz durch', { tiefe: 12, breite: 0.04, stoss: 1.2 }],
+  ['Brecheisen', 'breit, ganz durch, stößt die Brocken weg', { tiefe: 12, breite: 0.13, stoss: 2.8 }]];
+function waffenLeiste(welt) {
+  const box = $('#waffen'), H = welt.hand;
+  const waffe = () => (welt.instanzen.includes(welt.laser) ? welt.laser : welt.instanzen.find((i) => i.istLaser));
+  const setze = (werte) => { const l = waffe(); if (!l) return; for (const [k, v] of Object.entries(werte)) l.set(k, v); welt.schmutz(); if (welt.gewaehlt === l) bauAuswahl(welt, true); zeigen(true); };
+  const knoepfe = WERKZEUGE.map(([id, name, info]) => el('button', { class: 'knopf', 'data-werkzeug': id, title: info, onclick: () => { H.werkzeug = id; if (id !== 'zeichnen' && id !== 'angriff') waffe()?.halt(); zeigen(true); } }, name));
+  const wahl = (k, optionen, titel) => { const s = el('select', { 'data-waffe': k, title: titel }, ...optionen.map(([v, n]) => el('option', { value: v }, n))); s.addEventListener('change', () => setze({ [k]: s.value })); return s; };
+  const regler = (k, name, min, max, schritt, einheit) => {
+    const aus = el('output', {}), ein = el('input', { type: 'range', min, max, step: schritt, 'data-waffe': k });
+    ein.addEventListener('input', () => { const l = waffe(); if (!l) return; l.set(k, ein.value); aus.textContent = `${(+ein.value).toFixed(k === 'breite' ? 3 : 1)} ${einheit}`; welt.schmutz(); });
+    ein.addEventListener('change', () => { if (welt.gewaehlt === waffe()) bauAuswahl(welt, true); });
+    return el('label', { class: 'wregler' }, el('span', {}, name), aus, ein);
+  };
+  const muster = wahl('muster', [['gitter', 'Gitter'], ['kreuz', 'Stern'], ['spirale', 'Spirale']], 'Angriffsmuster');
+  const hinweis = el('div', { class: 'whinweis' });
+  box.append(
+    el('div', { class: 'wzeile' }, ...knoepfe, muster,
+      el('button', { class: 'knopf', title: 'Abfahren abbrechen (Esc)', 'data-waffe': 'halt', onclick: () => waffe()?.halt() }, '■ Stopp'),
+      el('button', { class: 'knopf', title: 'alle Körper wieder unversehrt', 'data-waffe': 'neu', onclick: () => { waffe()?.halt(); for (const i of [...welt.instanzen]) if (i.koerper && !i.stamm) i.neuAufsetzen(); welt.schmutz(); } }, '↺ Neu')),
+    el('div', { class: 'wzeile' }, wahl('waffe', [['stern', 'Todesstern'], ['hand', 'Handlaser']], 'Waffe'),
+      ...VORGABEN.map(([n, info, w]) => el('button', { class: 'knopf klein', title: info, 'data-vorgabe': n, onclick: () => setze(w) }, n)),
+      regler('tiefe', 'Stärke', 0.1, 12, 0.1, 'm'), regler('breite', 'Breite', 0.02, 0.2, 0.005, 'm'), regler('tempo', 'Tempo', 0.3, 10, 0.1, 'm/s')),
+    hinweis);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') waffe()?.halt(); });
+  let stand = '';
+  function zeigen(neu) {
+    const l = waffe();
+    box.hidden = !l;
+    document.body.classList.toggle('mit-waffe', !!l);
+    if (l) {
+      const jetzt = [l.id, H.werkzeug, l.S.waffe, l.S.muster, l.S.tiefe, l.S.breite, l.S.tempo].join();
+      if (neu === true || jetzt !== stand) {
+        stand = jetzt;
+        knoepfe.forEach((b) => b.classList.toggle('an', b.dataset.werkzeug === H.werkzeug));
+        for (const e of box.querySelectorAll('[data-waffe]')) {
+          const k = e.dataset.waffe; if (l.S[k] === undefined) continue;
+          if (document.activeElement !== e || neu === true) e.value = l.S[k];
+          if (e.type === 'range') e.previousElementSibling.textContent = `${(+l.S[k]).toFixed(k === 'breite' ? 3 : 1)} ${k === 'tempo' ? 'm/s' : 'm'}`;
+        }
+        muster.hidden = H.werkzeug !== 'angriff';
+        hinweis.textContent = WERKZEUGE.find((w) => w[0] === H.werkzeug)[2] + ' · daneben ziehen: Kamera · Rad: Zoom';
+      }
+    }
+    if (neu !== true) requestAnimationFrame(zeigen);
+  }
+  zeigen();
+}
+
+/** Zeichnung auf der Karte: beim Malen und solange der Strahl sie abfährt */
+let malt = null;
+function zeichneWeg(welt, w, h) {
+  const l = welt.instanzen.find((i) => i.istLaser && i.auftrag && !i.auftrag.angriff);
+  const punkte = malt ?? l?.auftrag.punkte;
+  if (!punkte || punkte.length < 2) return;
+  z2.save(); z2.lineCap = 'round'; z2.lineJoin = 'round';
+  for (const [breite, farbe] of [[7, '#05130acc'], [3, '#5dff9b']]) {
+    z2.lineWidth = breite; z2.strokeStyle = farbe; z2.beginPath();
+    let offen = false;
+    for (const q of punkte) {
+      const p = welt.kam.projiziere(q.koerper?.koerper && q.ruhe ? q.koerper.koerper.zuWelt(q.ruhe) : q.p, w, h);
+      if (!p) { offen = false; continue; }
+      if (offen) z2.lineTo(p[0], p[1]); else z2.moveTo(p[0], p[1]);
+      offen = true;
+    }
+    z2.stroke();
+  }
+  z2.restore();
 }
 
 // Griff-Vertrag: inst.griffe() → [{ name, pos: [x, y, z] (Welt), farbe: '#rrggbb', ziehe(neuPos) }]
@@ -345,11 +494,18 @@ function griffeVon(i) {
   try { return (i.griffe() ?? []).filter((g) => g?.pos?.length === 3 && g.pos.every(Number.isFinite)); }
   catch (e) { if (!griffFehler.has(i)) { griffFehler.add(i); console.warn(i.name, 'griffe():', e); } return []; }
 }
+/** Liegt der Zielgriff hinter dem Todesstern selbst, gehört der Klick dem Todesstern (verschieben), nicht dem verdeckten Griff */
+function griffVerdeckt(welt, i, g) {
+  if (!i?.istLaser) return false;
+  const e = welt.kam.pos, d = g.pos.map((x, k) => x - e[k]), l = Math.hypot(...d) || 1, oc = e.map((x, k) => x - i.pos[k]);
+  const b = (oc[0] * d[0] + oc[1] * d[1] + oc[2] * d[2]) / l, D = b * b - (oc[0] ** 2 + oc[1] ** 2 + oc[2] ** 2 - i.radius ** 2);
+  return D > 0 && -b - Math.sqrt(D) > 0 && -b - Math.sqrt(D) < l;
+}
 let griffAktiv = null;     // Name des Griffs unter dem Zeiger bzw. in der Hand
 
 function zeichneGriffe(welt, w, h) {
   for (const g of griffeVon(welt.gewaehlt)) {
-    const c = welt.kam.projiziere(g.pos, w, h); if (!c) continue;
+    const c = welt.kam.projiziere(g.pos, w, h); if (!c || griffVerdeckt(welt, welt.gewaehlt, g)) continue;
     const r = g.name === griffAktiv ? 11 : 8;
     z2.beginPath(); z2.arc(c[0], c[1], r, 0, Math.PI * 2); z2.fillStyle = g.farbe ?? '#ffd35a'; z2.fill();
     z2.lineWidth = 3; z2.strokeStyle = '#05070b'; z2.stroke();
@@ -364,10 +520,34 @@ function zeichneAuswahl(welt) {
   const w = zeichen.clientWidth, h = zeichen.clientHeight;
   if (zeichen.width !== w || zeichen.height !== h) { zeichen.width = w; zeichen.height = h; }
   z2.clearRect(0, 0, w, h);
+  zeichneWeg(welt, w, h);
+  zeichneMasslatte(welt, w, h);
   if (!welt.gewaehlt) return;
   zeichneRing(welt, welt.gewaehlt, w, h);
   zeichneLinie();
   zeichneGriffe(welt, w, h);
+}
+
+/** Maßlatte neben dem gewählten Effekt: 1,8 m hoch (Körpergröße eines Menschen), Marken je 0,5 m; dazu die Breite des Effekts in Metern.
+    So sieht man sofort, wie groß ein Effekt wirklich ist (Welteinheit = 1 m). */
+function zeichneMasslatte(welt, w, h) {
+  if (!welt.einstellungen.massstab) return;
+  const i = welt.gewaehlt ?? welt.kam.folgt ?? welt.instanzen[0]; if (!i) return;
+  const kam = welt.kam, r = kam.rechts, ext = i.halb ? Math.max(...i.halb) : i.radius;
+  const x0 = i.pos[0] + r[0] * (ext * 1.2 + 0.5), z0 = i.pos[2] + r[2] * (ext * 1.2 + 0.5);
+  const p = (y) => kam.projiziere([x0, y, z0], w, h), fuss = p(0), kopf = p(1.8);
+  if (!fuss || !kopf) return;
+  z2.save(); z2.lineCap = 'round'; z2.textAlign = 'left'; z2.font = '600 11px system-ui';
+  const linie = (a, b, breite, farbe) => { z2.beginPath(); z2.moveTo(a[0], a[1]); z2.lineTo(b[0], b[1]); z2.lineWidth = breite; z2.strokeStyle = farbe; z2.stroke(); };
+  linie(fuss, kopf, 4, '#05070bcc'); linie(fuss, kopf, 2, '#ffd35a');
+  for (const m of [0.5, 1, 1.5, 1.8]) {
+    const q = p(m); if (!q) continue;
+    linie([q[0] - 5, q[1]], [q[0] + 5, q[1]], 3.5, '#05070bcc'); linie([q[0] - 5, q[1]], [q[0] + 5, q[1]], 1.6, '#ffd35a');
+  }
+  const text = `1,8 m · ${i.name}: ≈ ${(2 * ext).toFixed(ext < 1 ? 1 : 0)} m breit`;
+  z2.lineJoin = 'round'; z2.lineWidth = 3.5; z2.strokeStyle = '#05070bcc'; z2.strokeText(text, kopf[0] + 9, kopf[1] + 4);
+  z2.fillStyle = '#ffe9a8'; z2.fillText(text, kopf[0] + 9, kopf[1] + 4);
+  z2.restore();
 }
 
 /** Verbindungslinie Effekt → Feintuning-Karte (wie die Bau-Linie bei Homeworld) */
@@ -444,11 +624,30 @@ function bedienung(welt) {
   const griffBei = (x, y, art) => {
     const w = canvas.clientWidth, h = canvas.clientHeight; let beste = null, nah = art === 'touch' ? 26 : 16;
     griffeVon(welt.gewaehlt).forEach((g, n) => {
-      const c = kam.projiziere(g.pos, w, h); if (!c) return;
+      const c = kam.projiziere(g.pos, w, h); if (!c || griffVerdeckt(welt, welt.gewaehlt, g)) return;
       const a = Math.hypot(x - c[0], y - c[1]);
       if (a <= nah) { nah = a; beste = { g, n }; }
     });
     return beste;
+  };
+  // Waffe unter der Maus: liegt an (oder knapp neben) dem Zeiger ein schneidbarer Körper? Knapp daneben zählt, damit ein Schnitt
+  // außerhalb der Kante beginnen kann
+  const waffeBei = (x, y) => {
+    if (welt.hand.werkzeug === 'greifen' || welt.zielen.an) return null;
+    const l = welt.instanzen.includes(welt.laser) ? welt.laser : welt.instanzen.find((i) => i.istLaser);
+    if (!l?.erster) return null;
+    const weit = welt.hand.werkzeug === 'angriff' ? 6 : 40;
+    for (const [dx, dy] of [[0, 0], [weit, 0], [-weit, 0], [0, weit], [0, -weit], [weit * 0.7, weit * 0.7], [-weit * 0.7, -weit * 0.7], [weit * 0.7, -weit * 0.7], [-weit * 0.7, weit * 0.7]]) {
+      const s = sichtstrahl(x + dx, y + dy), h = l.erster(s.o, s.d);
+      if (h.koerper) return { laser: l, ziel: h.koerper, weite: h.t };
+    }
+    return null;
+  };
+  const malePunkt = (laser) => {
+    const s = welt.zeiger.strahl, p = laser.mausZiel(), h = laser.erster(s.o, s.d);
+    const q = { p, an: malt.length > 0 };
+    if (h.koerper?.koerper) { q.koerper = h.koerper; q.ruhe = h.koerper.koerper.zuRuhelage(h.punkt); }
+    malt.push(q);
   };
   const aufEbene = (s, y) => { const t = (y - s.o[1]) / s.d[1]; return t > 0 && t < 200 ? [s.o[0] + s.d[0] * t, y, s.o[2] + s.d[2] * t] : null; };
   // Weg eines gezogenen Punkts seit dem letzten Schritt: waagerecht auf der Ebene durch den Punkt, mit Umschalt senkrecht
@@ -470,6 +669,8 @@ function bedienung(welt) {
   const ende = () => {
     if (!zieh) return;
     const z = zieh; zieh = null;
+    if (z.feuer) { welt.zielen.feuert = false; welt.hand.druck = false; welt.schmutz(); return; }
+    if (z.malt) { if (malt.length > 1) z.malt.fahre(malt, { auge: [...kam.pos] }); malt = null; welt.schmutz(); return; }
     if (z.innen && z.weg < 4 && welt.instanzen.includes(z.innen)) welt.waehle(z.innen);
     if (!z.inst && !z.griff) return;
     if (z.inst) z.inst.vel = z.weg > 4 && performance.now() - z.zeit < 120 ? z.vel : [0, 0, 0];
@@ -482,7 +683,23 @@ function bedienung(welt) {
     ende();
     canvas.setPointerCapture(e.pointerId);
     const x = e.clientX, y = e.clientY, links = e.button === 0 && !e.altKey;       // Alt + Ziehen dreht immer
+    welt.zeiger.strahl = sichtstrahl(x, y);
+    // Zielmodus: linke Taste feuert, rechte dreht die Kamera. Den Todesstern selbst anfassen verschiebt ihn weiterhin.
+    if (welt.zielen.an) {
+      const t = treffer(x, y);
+      if (links && !(t && t.inst.istLaser)) { welt.zielen.feuert = true; zieh = { x, y, feuer: true, weg: 0 }; welt.schmutz(); return; }
+      if (e.button === 2) { zieh = { x, y, ax: x, ay: y, taste: 0, strahl: sichtstrahl(x, y), inst: null, griff: null, vel: [0, 0, 0], zeit: performance.now(), weg: 0 }; return; }
+    }
     const griff = links ? griffBei(x, y, e.pointerType) : null;                    // Griffe haben Vorrang
+    // Waffe: auf einem Körper drücken = benutzen (die Waffe selbst anfassen verschiebt sie weiterhin)
+    const w = links && !griff && !e.shiftKey && !e.ctrlKey && !treffer(x, y)?.inst.istLaser ? waffeBei(x, y) : null;
+    if (w) {
+      welt.laser = w.laser; kam.loese(); w.laser.zielWeite = w.weite;
+      if (welt.hand.werkzeug === 'schneiden') { w.laser.halt(); welt.hand.druck = true; zieh = { x, y, feuer: true, weg: 0 }; }
+      else if (welt.hand.werkzeug === 'zeichnen') { w.laser.halt(); malt = []; malePunkt(w.laser); zieh = { x, y, malt: w.laser, weg: 0, mx: x, my: y }; }
+      else w.laser.angreifen(w.ziel);
+      welt.schmutz(); return;
+    }
     const t = links && !griff ? treffer(x, y) : null;
     const i = t && !t.innen ? t.inst : null;                                       // aus dem Inneren eines Gebiets heraus: drehen
     zieh = { x, y, ax: x, ay: y, taste: e.button, strahl: sichtstrahl(x, y), inst: i, innen: t?.innen ? t.inst : null, griff: null, vel: [0, 0, 0], zeit: performance.now(), weg: 0 };
@@ -496,9 +713,12 @@ function bedienung(welt) {
   canvas.addEventListener('pointermove', (e) => {
     const s = sichtstrahl(e.clientX, e.clientY);
     welt.zeiger.strahl = s; welt.zeiger.x = e.clientX / canvas.clientWidth; welt.zeiger.y = e.clientY / canvas.clientHeight;
+    if (welt.zielen.an) welt.schmutz();
+    if (zieh?.feuer) { welt.schmutz(); return; }
+    if (zieh?.malt) { if (Math.hypot(e.clientX - zieh.mx, e.clientY - zieh.my) > 5) { zieh.mx = e.clientX; zieh.my = e.clientY; malePunkt(zieh.malt); } return; }
     if (!zieh) {
       const g = griffBei(e.clientX, e.clientY, e.pointerType);
-      griffAktiv = g?.g.name ?? null; canvas.style.cursor = g ? 'move' : '';
+      griffAktiv = g?.g.name ?? null; canvas.style.cursor = g ? 'move' : waffeBei(e.clientX, e.clientY) ? 'crosshair' : '';
       return;
     }
     const gezogen = zieh.inst ?? zieh.griff?.inst;
@@ -528,7 +748,7 @@ function bedienung(welt) {
   canvas.addEventListener('pointerup', ende); canvas.addEventListener('pointercancel', ende); canvas.addEventListener('lostpointercapture', ende);
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); kam.zoom(e.deltaY); }, { passive: false });
   canvas.addEventListener('dblclick', (e) => {
-    if (e.button !== 0 || e.altKey || griffBei(e.clientX, e.clientY)) return;
+    if (e.button !== 0 || e.altKey || welt.zielen.an || griffBei(e.clientX, e.clientY) || waffeBei(e.clientX, e.clientY)) return;
     const t = treffer(e.clientX, e.clientY);
     if (t) fokus(welt, t.inst); else kam.loese();                                  // Doppelklick ins Leere löst die Bindung
   });

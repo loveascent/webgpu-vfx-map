@@ -24,6 +24,9 @@ Die Instanz hat `pos`, `radius`, `S` und:
 | Methode | Aufgabe |
 |---|---|
 | `zeichne(enc, kamera, W, H)` | rechnen (wenn `this.physik`) und in eine eigene Textur zeichnen: `rgba16float`, vormultipliziert, HDR. Rückgabe: die Textur oder `null` |
+| `zeichneFest(pass)` *(wahlweise)* | feste Gegenstände in den gemeinsamen Durchgang: Farbe, Abstand, Tiefe (`lib/bild/fest.wgsl`) |
+| `zeichneNach(enc, kette, W, H)` *(wahlweise)* | Volumenbilder, die an diesen Gegenständen enden: Liste von `{ tex, lt, mitte, radius, verdeckbar }` |
+| `ruht()` *(wahlweise)* | `true`: nichts zu rechnen, die Instanz hält die Karte nicht wach |
 | `frei()` | eigene Zustände schließen; Texturen und Puffer von `raum.gpu.device` werden danach ohnehin zerstört |
 | `reize()` *(wahlweise)* | was der Effekt anderen meldet, Format siehe `core/reize.js` |
 | `neuAufsetzen()`, `stats()`, `aktionen`, `nachAbgabe()`, `vorFrei()` | wie in den vorhandenen Modulen |
@@ -31,7 +34,11 @@ Die Instanz hat `pos`, `radius`, `S` und:
 Liefert die Textur schon fertig entwickelte Anzeigewerte, setzt die Instanz `anzeigeWerte = true`.
 
 `raum` gibt: `gpu.device` (verfolgt je Instanz), `dt`, `BODEN`, `sonne`, `licht`, `stufe`, `schwerkraft()`,
-`reizeFuer(mitte, halb, max)`, `andere()`, `zeiger`, `kette.vergiss(textur)` (nach jedem Ersetzen der Ausgabetextur).
+`reizeFuer(mitte, halb, max)`, `andere()`, `zeiger`, `zielen` (Zielmodus), `teile(eltern, vorgabe)` und `weg(instanz)` (abgetrennte Stücke).
+Dazu `bildNr`, `teilchen()` (Funken und Staub, `lib/teilchen`) und `hand` (Werkzeug der Waffenleiste).
+
+Feste Gegenstände zeichnen sich mit `zeichneFest(pass)` und `zeichneSchatten(pass)` (Schattenkarte der Sonne). Was sich Instanzen teilen
+(Pipelines, Tabellen, Puffer), darf nicht in `gpu.verfolgt` einer einzelnen Instanz bleiben, sonst stirbt es mit ihr.
 
 ## Wechselwirkung empfangen
 

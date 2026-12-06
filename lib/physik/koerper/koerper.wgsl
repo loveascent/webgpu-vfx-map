@@ -1,4 +1,4 @@
-// Körper: Wärme und Abtrag in einem festen Körper (Ruhegitter, Abstandsfeld φ).
+// Körper: Wärme und Abtrag in einem festen Körper (Ruhegitter, Abstandsfeld φ). Dazu Belegung und Abtrennen für den Bruch.
 // Energiebilanz je Zelle:  ρc ∂T/∂t = ∇·(k∇T) + q_Strahl − εσ(T⁴ − T_u⁴)·A/V
 //   q_Strahl = a · I · e^(−s/δ) / δ        (Absorption in einer Schicht der Dicke δ, s = Tiefe)
 // Abtrag (Verdampfen): Energie oberhalb T_v geht in die Verdampfungswärme L:
@@ -68,15 +68,11 @@ fn schritt(@builtin(global_invocation_id) id: vec3u) {
     // Wärmeleitung (explizit, stabil für D·dt/h² ≤ 1/6)
     if (phi < 0.0) { T += min(K.mat.z * dt / (h * h), 0.16) * lap; }
 
-    // Abstrahlung der obersten Schicht – nach dem Bruch auch die frische Schnittfläche (sie liegt in der Bruchebene)
-    let schnitt = K.teil[0].c0.w != 0.0 && abs(dot(K.ebene.xyz, x0) - K.ebene.w) < 1.2 * h;
-    // frische Schnittfläche glüht nach dem Bruch (heißes Innere), klingt über einige Sekunden ab
-    if (schnitt && K.mat4.y > 0.0) { T = max(T, 2600.0 * exp(-0.45 * max(K.mat3.z - K.mat4.y, 0.0))); }
-    if (phi > -h || schnitt) {
+    // Abstrahlung der obersten Schicht
+    if (phi > -h) {
       let T4 = T * T * T * T - Tu * Tu * Tu * Tu;
       T = max(T - K.mat.w * 1e-9 * T4 * dt / max(K.mat4.x, 1e-6), min(T, Tu));
     }
-
     // Schmelzen hinterlässt Schlacke (bleibt sichtbar), Verdampfen trägt ab
     schmelz = max(schmelz, smoothstep(K.mat2.z - 150.0, K.mat2.z + 150.0, T));
     if (T > K.mat.x) {
@@ -99,25 +95,50 @@ fn schritt(@builtin(global_invocation_id) id: vec3u) {
   textureStore(anzeige, c, o);
 }
 
-// ---- Bruch erkennen: feste Zellen in der Schnittschicht zählen, Masse und Schwerpunkt je Seite -----------------
-struct Zaehler {
-  schicht: atomic<u32>,
-  plus: array<atomic<u32>, 4>,   // Anzahl, Σx, Σy, Σz (Zellindizes)
-  minus: array<atomic<u32>, 4>,
+// ---- Belegung für die Trennprüfung (bruch.js): ein Bit je fester Zelle, dazu Anzahl und höchste Oberflächentemperatur ------
+struct Belegung {
+  tmax: atomic<u32>,
+  fest: atomic<u32>,
+  bits: array<atomic<u32>>,
 };
-@group(0) @binding(6) var<storage, read_write> Z: Zaehler;
+@group(0) @binding(6) var<storage, read_write> B: Belegung;
 
 @compute @workgroup_size(4, 4, 4)
-fn zaehlen(@builtin(global_invocation_id) id: vec3u) {
+fn belegung(@builtin(global_invocation_id) id: vec3u) {
   if (any(id >= K.vol.n.xyz)) { return; }
-  let phi = textureLoad(zein, vec3i(id), 0).r;
-  if (phi >= 0.0) { return; }
-  let x0 = zelle_zu_welt(K.vol, vec3f(id) + 0.5);
-  let a = dot(K.ebene.xyz, x0) - K.ebene.w;
-  if (abs(a) < 1.5 * K.vol.mitte.w) { atomicAdd(&Z.schicht, 1u); }
-  if (a >= 0.0) {
-    atomicAdd(&Z.plus[0], 1u); atomicAdd(&Z.plus[1], id.x); atomicAdd(&Z.plus[2], id.y); atomicAdd(&Z.plus[3], id.z);
-  } else {
-    atomicAdd(&Z.minus[0], 1u); atomicAdd(&Z.minus[1], id.x); atomicAdd(&Z.minus[2], id.y); atomicAdd(&Z.minus[3], id.z);
+  let z = textureLoad(zein, vec3i(id), 0);
+  if (z.r >= 0.0) { return; }
+  // nur die abstrahlende Randschicht (wie in schritt): tiefer liegende Wärme ist unsichtbar und hielte den Körper ewig wach
+  if (z.r > -K.vol.mitte.w) { atomicMax(&B.tmax, u32(z.g)); }
+  let i = id.x + K.vol.n.x * (id.y + K.vol.n.y * id.z);
+  atomicOr(&B.bits[i >> 5u], 1u << (i & 31u));
+  atomicAdd(&B.fest, 1u);
+}
+
+// ---- Abtrennen: nur das eigene Stück bleibt. Eigene Oberfläche = die festen Zellen der Maske samt ihren Nachbarzellen (deren φ
+// bleibt). Alles weiter weg wird eindeutig leer (φ ≥ h) – sonst bliebe die Randschicht des anderen Stücks (0 ≤ φ) als Schale stehen.
+@group(0) @binding(7) var<storage, read> Maske: array<u32>;
+
+fn in_maske(c: vec3i) -> bool {
+  if (any(c < vec3i(0)) || any(c >= vec3i(K.vol.n.xyz))) { return false; }
+  let u = vec3u(c);
+  let i = u.x + K.vol.n.x * (u.y + K.vol.n.y * u.z);
+  return (Maske[i >> 5u] & (1u << (i & 31u))) != 0u;
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn abtrennen(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id >= K.vol.n.xyz)) { return; }
+  let c = vec3i(id);
+  var z = textureLoad(zein, c, 0);
+  if (!in_maske(c)) {
+    var nah = false;
+    for (var k = 0; k < 27; k++) {
+      if (in_maske(c + vec3i(k % 3, (k / 3) % 3, k / 9) - 1)) { nah = true; break; }
+    }
+    if (!nah) { z.r = max(z.r, K.vol.mitte.w); }
+    else if (z.r < 0.0) { z.r = 0.5 * K.vol.mitte.w; }
   }
+  textureStore(zaus, c, z);
+  textureStore(anzeige, c, z);
 }
