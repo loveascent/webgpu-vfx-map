@@ -17,7 +17,7 @@ export class OrbitKamera {
   get pos() { const v = this.vor; return this.ziel.map((z, i) => z - v[i] * this.abstand); }
   get tanHalbFov() { return Math.tan(this.fov * Math.PI / 360); }
   drehe(dx, dy) { this.gier -= dx * 0.005; this.neigung = Math.max(-1.45, Math.min(1.45, this.neigung + dy * 0.005)); this.nichtUnterBoden(); }
-  zoom(delta) { this.flug = null; this.abstand = Math.max(1, Math.min(120, this.abstand * Math.exp(delta * 0.0012))); this.nichtUnterBoden(); }
+  zoom(delta) { this.flug = null; this.abstand = Math.max(0.05, Math.min(60000, this.abstand * Math.exp(delta * 0.0012))); this.nichtUnterBoden(); }   // 5 cm (Teetasse) bis 60 km (Vulkan, Pilzwolke)
   schiebe(dx, dy) {
     if (!dx && !dy) return;
     this.loese(); const r = this.rechts, o = this.oben, s = this.abstand * 0.0016;
@@ -25,13 +25,13 @@ export class OrbitKamera {
     this.ziel[1] = Math.max(0, this.ziel[1]); this.nichtUnterBoden();
   }
   nichtUnterBoden() {
-    const min = Math.asin(Math.max(-1, Math.min(1, (0.25 - this.ziel[1]) / this.abstand)));
+    const min = Math.asin(Math.max(-1, Math.min(1, (Math.min(0.25, this.abstand * 0.2) - this.ziel[1]) / this.abstand)));
     if (this.neigung < min) this.neigung = Math.min(1.45, min);
   }
   /** Abstand, bei dem der Effekt gut ins Bild passt; große Rechengebiete (inst.halb) nach ihrer Box, schmale Fenster weiter weg */
   passenderAbstand(inst, aspekt = 1) {
     const d = Math.max(inst.radius * 4.2, inst.halb ? Math.hypot(...inst.halb) * 2.3 : 0);
-    return Math.max(1.8, Math.min(120, d / Math.min(1, aspekt || 1)));
+    return Math.max(0.12, Math.min(60000, d / Math.min(1, aspekt || 1)));
   }
   zentriere(inst, aspekt) {
     const neu = this.folgt !== inst;

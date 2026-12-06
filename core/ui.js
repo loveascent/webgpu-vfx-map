@@ -44,6 +44,9 @@ async function setze(welt, art, knopf) {
   finally { knopf?.classList.remove('laedt'); }
 }
 
+/** Kachelzeile: Modell-Hinweis und Größe im gewählten Maßstab */
+const infoText = (welt, k) => (k.modell || (k.modellKompakt && !welt.einstellungen.echt) ? 'Modell (nicht im echten Maßstab) · ' : '')
+  + (k.echt && welt.einstellungen.echt ? `echt ${k.echt >= 1000 ? (k.echt / 1000).toLocaleString('de') + ' km' : k.echt < 1 ? Math.round(k.echt * 100) + ' cm' : k.echt + ' m'} · ` : '') + k.info;
 function bauKatalog(welt) {
   const box = $('#katalog');
   for (const gruppe of [...new Set(KATALOG.map((k) => k.gruppe))]) {
@@ -52,7 +55,7 @@ function bauKatalog(welt) {
       const b = el('button', { class: 'knopf', 'data-art': k.art, 'data-such': `${k.name} ${k.info} ${gruppe}`.toLowerCase(),
         onclick: () => setze(welt, k.art, b) },      // das Menü bleibt offen: mehrere Effekte hintereinander wählen
         ...(k.nurLokal ? [] : [el('img', { class: 'vorschau', src: new URL(`../vorschau/${k.art}.jpg`, import.meta.url).href, loading: 'lazy', alt: '', onerror: (e) => e.target.remove() })]),
-        el('span', { class: 'kopf' }, '+ ' + k.name, el('span', { class: 'zaehler' })), el('small', {}, (k.modell ? 'Modell (nicht im echten Maßstab) · ' : '') + k.info));
+        el('span', { class: 'kopf' }, '+ ' + k.name, el('span', { class: 'zaehler' })), el('small', { 'data-info': k.art }, infoText(welt, k)));
       return b;
     })));
   }
@@ -64,7 +67,7 @@ function bauKatalog(welt) {
       b.classList.toggle('da', z > 0);
     }
   };
-  welt.zuhoerer.add((was) => { if (was === 'liste') zaehlen(); });
+  welt.zuhoerer.add((was) => { if (was === 'liste') zaehlen(); if (was === 'massstab') for (const k of KATALOG) { const e = box.querySelector(`[data-info="${k.art}"]`); if (e) e.textContent = infoText(welt, k); } });
   // Fremdcode liegt nur lokal (nicht im Repo): solche Einträge nur zeigen, wenn ihre Datei da ist
   for (const k of KATALOG.filter((k) => k.nurLokal)) {
     const b = box.querySelector(`[data-art="${k.art}"]`); b.hidden = true; b.dataset.fehlt = '1';
@@ -195,10 +198,22 @@ function kopfBauen(welt, i) {
       el('button', { class: 'knopf klein rund', 'data-kopf': 'andocken', onclick: karteKnopf }, '⇥'),
       el('button', { class: 'knopf klein rund', title: 'Auswahl aufheben', onclick: () => { if (welt.kam.folgt === i) welt.kam.loese(); welt.waehle(null); } }, '✕')),
     el('span', { class: 'art' }, `Art: ${i.eintrag.name} · ${i.eintrag.gruppe}`),
+    versionWahl(welt, i),
     el('span', { class: 'stand', 'data-kopf': 'stand', 'aria-live': 'polite' }),
     el('div', { class: 'vorlagen' },
       el('button', { class: 'knopf klein', 'data-kopf': 'zentrieren', onclick: () => fokus(welt, i) }, 'Zentrieren'),
       el('button', { class: 'knopf klein', 'data-kopf': 'loesen', onclick: () => welt.kam.loese() }, 'Lösen')));
+}
+
+/** Versionsauswahl im Kopf der Karte: jeder alte Stand bleibt wählbar; Wechsel setzt den Effekt am selben Ort neu */
+function versionWahl(welt, i) {
+  const vs = i.eintrag.versionen ?? [];
+  if (vs.length < 2) return '';
+  const sel = el('select', { class: 'wahl', title: 'Version dieses Effekts (wird gemerkt)' }, ...vs.map((v) => el('option', { value: v.id }, v.name)));
+  sel.value = i.version?.id ?? '';
+  for (const o of sel.options) { const v = vs.find((x) => x.id === o.value); Promise.resolve(welt.versionVorhanden(v)).then((ok) => { if (!ok) { o.disabled = true; o.textContent += ' – fehlt hier'; } }); }
+  sel.addEventListener('change', () => { welt.wechsleVersion(i, sel.value).catch((e) => meldung(`<b>Version ${sel.value} konnte nicht starten.</b><br>${e.message}`)); });
+  return el('label', { class: 'zeile version' }, el('span', {}, 'Version'), sel);
 }
 
 let panelFuer = null, panel = null;
@@ -224,6 +239,7 @@ function bauAuswahl(welt, neu = false) {
 /** Die Gruppen des Feintunings als Reiter: immer eine Gruppe sichtbar statt einer langen Liste. Zuletzt gewählter Reiter je Effektart bleibt. */
 const letzterReiter = new Map();
 function reiterBauen(wurzel, art) {
+  if (localStorage.getItem('vfx-feintuning') !== 'reiter') return;   // Standard: alle Gruppen untereinander wie bis 05.12. (Reiter wählbar)
   const gruppen = [...wurzel.querySelectorAll(':scope > .mod-koerper > details.gruppe')];
   if (gruppen.length < 2) return;
   const leiste = el('div', { class: 'reiter', role: 'tablist' });
@@ -396,11 +412,25 @@ function bauWeltRegler(welt) {
     s.addEventListener('change', () => setze(s.value));
     return el('label', { class: 'zeile' }, el('span', {}, 'Oberfläche'), s);
   };
+  // Feintuning-Menü: Liste = alle Gruppen untereinander (wie bis 05.12.), Reiter = eine Gruppe je Reiter (seit 05.12.)
+  const feintuning = () => {
+    const s = el('select', {}, el('option', { value: 'liste' }, 'Liste (wie vorher)'), el('option', { value: 'reiter' }, 'Reiter'));
+    s.value = localStorage.getItem('vfx-feintuning') === 'reiter' ? 'reiter' : 'liste';
+    s.addEventListener('change', () => { localStorage.setItem('vfx-feintuning', s.value); bauAuswahl(welt, true); });
+    return el('label', { class: 'zeile' }, el('span', {}, 'Feintuning-Menü'), s);
+  };
+  // Maßstab: echt = Größe der Quelle in Metern (gilt für neu gesetzte Effekte), kompakt = die alten verkleinerten Kartengrößen
+  const massstab = () => {
+    const s = el('select', { title: 'gilt für neu gesetzte Effekte' }, el('option', { value: 'echt' }, 'echt (Meter der Quelle)'), el('option', { value: 'kompakt' }, 'kompakt (alt, verkleinert)'));
+    s.value = E.echt ? 'echt' : 'kompakt';
+    s.addEventListener('change', () => { E.echt = s.value === 'echt'; localStorage.setItem('vfx-massstab', s.value); welt.zuhoerer.forEach((f) => f('massstab')); });
+    return el('label', { class: 'zeile' }, el('span', {}, 'Maßstab'), s);
+  };
   box.append(el('div', { class: 'gruppe-koerper' },
     haken('Effekte wirken aufeinander', 'koppeln'), haken('Alles anhalten', 'pause'), haken('Maßlatte (Größenvergleich, 1,8 m)', 'massstab'),
     wahl('Qualität', 'stufe', ['niedrig', 'mittel', 'hoch', 'ultra'], () => welt.schmutz()),
     wahl('Lichtstimmung', 'licht', Object.keys(LICHT)),
-    oberflaeche(),
+    oberflaeche(), massstab(), feintuning(),
     regler('Sonne: Richtung (°)', 'sonneAz', 0, 360, 1), regler('Sonne: Höhe (°)', 'sonneHoehe', 2, 90, 1), regler('Sonne: Stärke', 'sonneStaerke', 0, 3, 0.05),
     regler('Schwerkraft (m/s²)', 'schwerkraft', 0, 20, 0.1), regler('Bildauflösung (×)', 'skala', 0.4, 1, 0.05), regler('Leuchten (Bloom)', 'leuchten', 0, 3, 0.05),
     el('button', { class: 'knopf klein', onclick: () => welt.leeren() }, 'Karte leeren')));
@@ -421,7 +451,9 @@ const VORGABEN = [['Skalpell', 'ritzt: dünn, 35 cm tief, ohne Rückstoß', { ti
   ['Brecheisen', 'breit, ganz durch, stößt die Brocken weg', { tiefe: 12, breite: 0.13, stoss: 2.8 }]];
 function waffenLeiste(welt) {
   const box = $('#waffen'), H = welt.hand;
-  const waffe = () => (welt.instanzen.includes(welt.laser) ? welt.laser : welt.instanzen.find((i) => i.istLaser));
+  // Die Leiste gehört zum Laser vom 06.12.; ältere Laserversionen werden wie damals bedient (L = zielen, Feintuning-Karte)
+  const neu = (i) => i?.istLaser && i.version?.id === '06.12.';
+  const waffe = () => (neu(welt.laser) && welt.instanzen.includes(welt.laser) ? welt.laser : welt.instanzen.find(neu));
   const setze = (werte) => { const l = waffe(); if (!l) return; for (const [k, v] of Object.entries(werte)) l.set(k, v); welt.schmutz(); if (welt.gewaehlt === l) bauAuswahl(welt, true); zeigen(true); };
   const knoepfe = WERKZEUGE.map(([id, name, info]) => el('button', { class: 'knopf', 'data-werkzeug': id, title: info, onclick: () => { H.werkzeug = id; if (id !== 'zeichnen' && id !== 'angriff') waffe()?.halt(); zeigen(true); } }, name));
   const wahl = (k, optionen, titel) => { const s = el('select', { 'data-waffe': k, title: titel }, ...optionen.map(([v, n]) => el('option', { value: v }, n))); s.addEventListener('change', () => setze({ [k]: s.value })); return s; };

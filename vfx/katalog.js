@@ -40,6 +40,40 @@ export const KATALOG = [
   { art: 'ninja-feuer', name: 'Feuer (Kamerafläche)', gruppe: 'Ninja-Kern 2D', info: '2D-Gas als Kamerafläche, Planck-Farbe', laden: fest('./ninja2d/modul.js', 'FEUER') },
 ];
 
-// Modelle: im Bild nur wenige Meter groß, in Wirklichkeit viel größer (Planeten, Pilzwolke, Vulkansäule, Raketenstrahl). Die Maßlatte zeigt es.
-const MODELLE = new Set(['atompilz', 'vulkan', 'rakete', 'wolkenplanet', 'ereignis', 'gasriese', 'felsplanet', 'mond', 'laser']);
-for (const k of KATALOG) if (MODELLE.has(k.art)) k.modell = true;
+// ECHTER MASSSTAB („Welt & Grafik → Maßstab: echt“, Standard): Größe in Metern, wie sie die Quelle selbst rechnet.
+// PyroLiquid: Rechengebiet = szenen.js „breite“ (Meter der Physik). Feuerstrahl: Quelleneinheit = 1 m (modul.js), Kasten 24 m → Maßstab 10.
+// „kompakt“ = die alten Kartengrößen (alles auf wenige Meter verkleinert). Effekte ohne Meterangabe in der Quelle behalten ihre Größe.
+const ECHT = { milch: 0.08, nebel: 12, flammenwerfer: 8, napalm: 16, explosion: 30, rakete: 60, vulkan: 24000, atompilz: 12000, feuerstrahl: 10 };
+for (const k of KATALOG) if (ECHT[k.art]) k.echt = ECHT[k.art];
+// Modelle: auch im echten Maßstab nicht in Originalgröße (Planeten, Todesstern, Mond). Kompakt zusätzlich Pilzwolke, Vulkan, Rakete.
+const MODELLE = new Set(['wolkenplanet', 'ereignis', 'gasriese', 'felsplanet', 'mond', 'laser']), KOMPAKT_MODELLE = new Set(['atompilz', 'vulkan', 'rakete']);
+for (const k of KATALOG) { if (MODELLE.has(k.art)) k.modell = true; if (KOMPAKT_MODELLE.has(k.art)) k.modellKompakt = true; }
+
+// VERSIONEN: jeder Stand eines Effekts, der schon einmal auf der Karte war, bleibt wählbar (Auswahl im Kopf der Feintuning-Karte).
+// Die alten Stände liegen unverändert unter alt/<Datum>/ (01.12.: letzter Commit vom 01.12., 05.12.: Sicherung vor dem Physik-Umbau).
+// Nichts wird mehr stillschweigend ersetzt: ein neuer Stand kommt als weitere Version dazu, der alte bleibt.
+// nurLokal: fremder Code (MIT), liegt nur auf der Platte; online fehlt die Version und die Karte nimmt die nächste.
+const A1 = '../alt/2026-12-01/vfx/', A5 = '../alt/2026-12-05/vfx/';
+const V = (id, name, laden, extra = {}) => ({ id, name, laden, ...extra });
+const ALT = {
+  laser: [V('01.12.', '01.12. Original (Mond im Laser)', fest(A1 + 'laser/modul.js'), { dazu: [] }),
+    V('05.12.', '05.12. Schnitt mit Auseinanderdriften', fest(A5 + 'laser/modul.js'), { dazu: [{ art: 'mond', versatz: [2.8, 1.6, 0] }] })],
+  laserwand: [V('01.12.', '01.12. Original (Wand im Laser)', fest(A1 + 'laserwand/modul.js'), { dazu: [] }),
+    V('05.12.', '05.12. Schnitt mit Auseinanderdriften', fest(A5 + 'laser/modul.js'), { dazu: [{ art: 'wand', versatz: [2.8, 0, 0] }] })],
+  mond: [V('05.12.', '05.12. treibt auseinander', fest(A5 + 'koerper/modul.js', 'MOND'))],
+  wand: [V('05.12.', '05.12. Teile fallen ohne Physik-Bibliothek', fest(A5 + 'koerper/modul.js', 'WAND'))],
+  wuerfel: [V('05.12.', '05.12. Teile fallen ohne Physik-Bibliothek', fest(A5 + 'koerper/modul.js', 'WUERFEL'))],
+  feuerstrahl: [V('01.12.', '01.12. Original mit eigenem Menü (MIT, nur lokal)', fest(A1 + 'feuerstrahl/modul.js'), { nurLokal: A1 + 'feuerstrahl/modul.js' })],
+  wasser: [V('01.12.', '01.12. WaterBall-Original (MIT, nur lokal)', fest(A1 + 'wasser/modul.js'), { nurLokal: A1 + 'wasser/modul.js' })],
+  ozean: [V('01.12.', '01.12. Ocean-Original (MIT, nur lokal)', fest(A1 + 'ozean/modul.js'), { nurLokal: A1 + 'ozean/modul.js' })],
+  flow: [V('01.12.', '01.12. Flow-Original (MIT, nur lokal)', fest(A1 + 'flow/modul.js'), { nurLokal: A1 + 'flow/modul.js' })],
+  partikel: [V('01.12.', '01.12. Original', fest(A1 + 'partikel/modul.js'), { nurLokal: A1 + 'partikel/modul.js' })],
+  gasriese: [V('01.12.', '01.12. Original', fest(A1 + 'gasriese/modul.js'))],
+  milch: [V('25.11.', '25.11. mit Glas (Liquid)', () => import('./pyro-glas/modul.js').then((m) => m.pyroModul('tee')))],
+};
+// Standard: der Stand vor dem ungefragten Umschreiben (Laser: 05.12., Wasser/Feuerstrahl: Original, Milch: mit Glas); sonst der jüngste
+const STANDARD_VERSION = { milch: '25.11.', laser: '05.12.', laserwand: '05.12.', mond: '05.12.', wand: '05.12.', feuerstrahl: '01.12.', wasser: '01.12.', ozean: '01.12.', flow: '01.12.' };
+for (const k of KATALOG) {
+  k.versionen = [...(ALT[k.art] ?? []), V('06.12.', '06.12. aktuell', k.laden, { dazu: k.dazu, ...(k.nurLokal ? { nurLokal: k.nurLokal } : {}) })];
+  k.standardVersion = STANDARD_VERSION[k.art] ?? '06.12.';
+}

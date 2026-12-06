@@ -23,7 +23,7 @@ fn boden_licht(p: vec3f) -> f32 {
   for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) { s += textureSampleCompareLevel(schattenKarte, vergleich, uv + vec2f(f32(i), f32(j)) * t * 2.0, o.z - 0.0004); } }
   return select(1.0, s / 9.0, max(abs(o.x), abs(o.y)) < 1.0);
 }
-const KARTE: f32 = 30.0;   // halbe Kantenlänge der Karte (m): eine endliche Platte statt eines Rasters bis ins Unendliche
+const KARTE: f32 = 30000.0;   // halbe Kantenlänge der Karte (m), wie core/welt.js: Platz für Effekte im echten Maßstab
 @vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
   var p = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
   return vec4f(p[vi], 0.5, 1.0);
@@ -45,7 +45,15 @@ const KARTE: f32 = 30.0;   // halbe Kantenlänge der Karte (m): eine endliche Pl
     let g1 = abs(fract(p - 0.5) - 0.5); let g5 = abs(fract(p / 5.0 - 0.5) - 0.5);
     let l1v = (1.0 - smoothstep(vec2f(0.0), fw1 * 1.5, g1)) * (1.0 - smoothstep(vec2f(0.12), vec2f(0.45), fw1));
     let l5v = (1.0 - smoothstep(vec2f(0.0), fw5 * 1.5, g5)) * (1.0 - smoothstep(vec2f(0.08), vec2f(0.4), fw5));
-    let l1 = max(l1v.x, l1v.y); let l5 = max(l5v.x, l5v.y);
+    var l1 = max(l1v.x, l1v.y); var l5 = max(l5v.x, l5v.y);
+    // dieselben Linien eine und zwei Zehnerstufen gröber (10/50 m, 100/500 m): bei großem Abstand bleibt ein Raster sichtbar
+    for (var st = 1; st <= 2; st++) {
+      let m = pow(10.0, f32(st)); let fa = fw1 / m; let fb = fw5 / m;
+      let ga = abs(fract(p / m - 0.5) - 0.5); let gb = abs(fract(p / (5.0 * m) - 0.5) - 0.5);
+      let la = (1.0 - smoothstep(vec2f(0.0), fa * 1.5, ga)) * (1.0 - smoothstep(vec2f(0.12), vec2f(0.45), fa));
+      let lb = (1.0 - smoothstep(vec2f(0.0), fb * 1.5, gb)) * (1.0 - smoothstep(vec2f(0.08), vec2f(0.4), fb));
+      l1 = max(l1, max(la.x, la.y)); l5 = max(l5, max(lb.x, lb.y));
+    }
     let rand = max(abs(p.x), abs(p.y));
     let drin = 1.0 - smoothstep(KARTE - 1.5, KARTE, rand);
     let licht = u.farbe.rgb * u.sonne.w * max(s.y, 0.0) * 0.045 + u.zenit.rgb * 0.5 + u.horizont.rgb * 0.25;
@@ -56,7 +64,8 @@ const KARTE: f32 = 30.0;   // halbe Kantenlänge der Karte (m): eine endliche Pl
     b += vec3f(0.03, 0.09, 0.17) * saum;
     // Schlagschatten der festen Körper
     b *= mix(vec3f(0.42, 0.45, 0.6), vec3f(1.0), boden_licht(vec3f(p.x, 0.0, p.y)));
-    c = mix(c, b, drin * exp(-max(t - 40.0, 0.0) / 90.0));
+    let weit = max(1.0, u.auge.y / 6.0);   // Dunst mit der Augenhöhe: aus großer Höhe bleibt der Boden sichtbar
+    c = mix(c, b, drin * exp(-max(t - 40.0 * weit, 0.0) / (90.0 * weit)));
   }
   return vec4f(c, 1.0);
 }`;

@@ -8,7 +8,7 @@ import { OrbitKamera } from './kamera.js';
 import { reizeFuer, beschreibe, abstand, windBei } from './reize.js';
 import { erstelleTeilchen } from '../lib/teilchen/teilchen.js';
 
-export const BODEN = 0, KARTE = 28;
+export const BODEN = 0, KARTE = 30000;   // halbe Kantenlänge (m): groß genug für Vulkan (24 km) und Pilzwolke im echten Maßstab
 const MAX_MESSEN = 24;
 
 export const LICHT = {
@@ -28,7 +28,8 @@ export function weltStarten(geraet, canvas, katalog) {
   const instanzen = [];
   const module = new Map();          // art → geladenes Modul (nur was je gespawnt wurde)
   const einstellungen = { stufe: 'mittel', schwerkraft: 9.8, koppeln: true, maxFps: 60, skala: 1, pause: false,
-    sonneAz: 55, sonneHoehe: 38, sonneStaerke: 1, licht: 'Atelier', leuchten: 1, massstab: true };
+    sonneAz: 55, sonneHoehe: 38, sonneStaerke: 1, licht: 'Atelier', leuchten: 1, massstab: true,
+    echt: localStorage.getItem('vfx-massstab') !== 'kompakt' };   // echt: Effekte in Quellengröße (Meter), sonst kompakt wie bis 06.12.
   let teilchen = null, bildNr = 0;
   const licht = () => {
     const a = einstellungen.sonneAz * Math.PI / 180, h = einstellungen.sonneHoehe * Math.PI / 180, c = Math.cos(h);
@@ -72,34 +73,40 @@ export function weltStarten(geraet, canvas, katalog) {
   }
 
   /** Effekt aus dem Katalog setzen. Lädt seinen Code erst jetzt. Spawns laufen nacheinander. */
-  welt.spawn = (art, pos, werte) => {
-    const auftrag = warteschlange.then(() => spawnJetzt(art, pos, werte));
+  welt.spawn = (art, pos, werte, opt = {}) => {
+    const auftrag = warteschlange.then(() => spawnJetzt(art, pos, werte, opt));
     warteschlange = auftrag.catch(() => {});
     return auftrag;
   };
-  async function spawnJetzt(art, pos, werte) {
+  async function spawnJetzt(art, pos, werte, opt = {}) {
     const eintrag = katalog.find((k) => k.art === art);
     if (!eintrag) throw new Error('Unbekannter Effekt: ' + art);
+    const v = await welt.version(eintrag, opt.version);
     melde({ laedt: eintrag.name });
-    let modul = module.get(art);
-    if (!modul) { modul = await eintrag.laden(); module.set(art, modul); }
+    let modul = module.get(art + '@' + v.id);
+    if (!modul) { modul = await v.laden(); module.set(art + '@' + v.id, modul); }
     const id = ++zaehler, huelle = { id, ref: null };
     const raum = raumFuer(huelle);
-    const ort = pos ? [...pos] : freierOrt(modul.platz ?? modul.radius * 1.3);
+    const platz = einstellungen.echt && eintrag.echt ? eintrag.echt * 0.55 : modul.platz ?? modul.radius * 1.3;
+    const ort = pos ? [...pos] : opt.ort ? [...opt.ort] : freierOrt(platz);
     let b;
     d.pushErrorScope('validation');
-    try { b = await modul.erzeuge(raum, { id, name: `${eintrag.name} ${id}`, pos: [ort[0], 0, ort[2]], ...(eintrag.vorgabe ?? {}), S: { ...eintrag.vorgabe?.S, ...werte } }); }
+    const groesse = einstellungen.echt && eintrag.echt && !(werte && 'groesse' in werte) ? { groesse: eintrag.echt } : {};
+    try { b = await modul.erzeuge(raum, { id, name: `${eintrag.name} ${id}`, pos: [ort[0], 0, ort[2]], ...(eintrag.vorgabe ?? {}), S: { ...eintrag.vorgabe?.S, ...groesse, ...werte } }); }
     finally { const f = await d.popErrorScope(); if (f) geraet.fehler.push(`${eintrag.name}: ${f.message.split('\n')[0]}`); }
     huelle.ref = b;
-    Object.assign(b, { id, art, eintrag, modul, raum, empfaengt: '', empfangen: [], msCpu: 0 });
+    Object.assign(b, { id, art, eintrag, modul, raum, version: v, begleiter: [], empfaengt: '', empfangen: [], msCpu: 0 });
     b.name ??= `${eintrag.name} ${id}`; b.vel ??= [0, 0, 0]; b.physik ??= true; b.stufe ??= 'global';
     b.pos[1] = pos ? Math.max(pos[1], BODEN + b.radius) : BODEN + b.radius + (eintrag.hoehe ?? modul.hoehe ?? 0);
     b.start = [...b.pos];
     instanzen.push(b); welt.gewaehlt = b; if (b.istLaser) welt.laser = b; welt.stand++; welt.schmutz(); melde('liste');
     // Katalogeinträge mit Gegenstück (Laser + Körper): nur beim Setzen aus dem Katalog (ohne Ort und Werte)
-    if (!pos && !werte && eintrag.dazu) {
+    if (!pos && !werte && v.dazu?.length) {
       let erstes = null;
-      for (const z of eintrag.dazu) erstes ??= await spawnJetzt(z.art, [b.pos[0] + z.versatz[0], z.versatz[1], b.pos[2] + z.versatz[2]], z.werte ?? {});
+      for (const z of v.dazu) {
+        const c = await spawnJetzt(z.art, [b.pos[0] + z.versatz[0], z.versatz[1], b.pos[2] + z.versatz[2]], z.werte ?? {}, { version: v.id });
+        b.begleiter.push(c); erstes ??= c;
+      }
       welt.gewaehlt = b;
       if (eintrag.blick && erstes) {   // Szene gleich ins Bild rücken; nichts ausgewählt, damit keine Karte davorliegt
         kam.loese(); Object.assign(kam, eintrag.blick, { ziel: [erstes.pos[0] - 0.4, erstes.pos[1] * 0.8, erstes.pos[2] + 1] }); welt.gewaehlt = null;
@@ -108,6 +115,27 @@ export function weltStarten(geraet, canvas, katalog) {
     }
     return b;
   }
+  /** Version eines Katalogeintrags: Wunsch, sonst gemerkte Wahl, sonst Standard; fehlt sie (nur lokal), die jüngste vorhandene */
+  const da = new Map();
+  const vorhanden = (v) => !v.nurLokal ? true : (da.has(v.nurLokal) ? da.get(v.nurLokal)
+    : da.set(v.nurLokal, fetch(new URL(v.nurLokal, new URL('../vfx/katalog.js', import.meta.url)), { method: 'HEAD' }).then((r) => r.ok, () => false)).get(v.nurLokal));
+  welt.versionWahl = () => { try { return JSON.parse(localStorage.getItem('vfx-versionen') ?? '{}'); } catch { return {}; } };
+  welt.version = async (eintrag, wunsch) => {
+    const vs = eintrag.versionen ?? [{ id: '-', name: '', laden: eintrag.laden, dazu: eintrag.dazu }];
+    const ziel = wunsch ?? welt.versionWahl()[eintrag.art] ?? eintrag.standardVersion;
+    const v = vs.find((x) => x.id === ziel);
+    if (v && await vorhanden(v)) return v;
+    for (const x of [...vs].reverse()) if (await vorhanden(x)) return x;
+    throw new Error(`${eintrag.name}: keine Version vorhanden`);
+  };
+  welt.versionVorhanden = vorhanden;
+  /** Version wechseln: Wahl merken, Effekt samt Begleitern entfernen und am selben Ort in der gewählten Version neu setzen */
+  welt.wechsleVersion = async (b, id) => {
+    localStorage.setItem('vfx-versionen', JSON.stringify({ ...welt.versionWahl(), [b.art]: id }));
+    const ort = [b.pos[0], 0, b.pos[2]];
+    for (const c of [b, ...(b.begleiter ?? [])]) if (instanzen.includes(c)) await welt.entferne(c);
+    return welt.spawn(b.art, undefined, undefined, { version: id, ort });
+  };
   /** Abgetrenntes Stück eines Körpers als eigene Instanz (gleiche Art, Auswahl bleibt) */
   welt.teile = (eltern, vorgabe) => {
     const auftrag = warteschlange.then(async () => {
@@ -115,7 +143,7 @@ export function weltStarten(geraet, canvas, katalog) {
       const id = ++zaehler, huelle = { id, ref: null }, raum = raumFuer(huelle);
       const b = await eltern.modul.erzeuge(raum, { ...vorgabe, id, name: `${eltern.eintrag.name} ${id} (Stück)` });
       huelle.ref = b;
-      Object.assign(b, { id, art: eltern.art, eintrag: eltern.eintrag, modul: eltern.modul, raum, empfaengt: '', empfangen: [], msCpu: 0 });
+      Object.assign(b, { id, art: eltern.art, eintrag: eltern.eintrag, modul: eltern.modul, raum, version: eltern.version, empfaengt: '', empfangen: [], msCpu: 0 });
       b.vel ??= [0, 0, 0]; b.physik = eltern.physik; b.stufe = eltern.stufe; b.start = [...b.pos];
       instanzen.push(b); welt.stand++; welt.schmutz(); melde('liste');
       return b;
@@ -125,10 +153,11 @@ export function weltStarten(geraet, canvas, katalog) {
   };
   function freierOrt(platz) {
     const z = [kam.ziel[0], kam.ziel[2]];
+    const schritt = Math.max(2.2, platz);   // große Effekte (echter Maßstab) in größeren Ringen
     for (let ring = 0; ring < 10; ring++) for (let n = 0; n < Math.max(1, ring * 6); n++) {
-      const w = n / Math.max(1, ring * 6) * Math.PI * 2 + 0.4, x = z[0] + Math.cos(w) * ring * 2.2, y = z[1] + Math.sin(w) * ring * 2.2;
+      const w = n / Math.max(1, ring * 6) * Math.PI * 2 + 0.4, x = z[0] + Math.cos(w) * ring * schritt, y = z[1] + Math.sin(w) * ring * schritt;
       if (Math.abs(x) > KARTE - 2 || Math.abs(y) > KARTE - 2) continue;
-      if (instanzen.every((i) => Math.hypot(i.pos[0] - x, i.pos[2] - y) > (i.modul.platz ?? i.radius * 1.3) + platz)) return [x, 0, y];
+      if (instanzen.every((i) => Math.hypot(i.pos[0] - x, i.pos[2] - y) > Math.max(i.modul.platz ?? 0, i.radius * 1.3) + platz)) return [x, 0, y];
     }
     return [z[0], 0, z[1]];
   }

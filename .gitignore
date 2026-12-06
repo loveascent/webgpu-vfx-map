@@ -7,3 +7,10 @@ __pycache__/
 vfx/partikel/
 lib/mlsmpm/
 lib/extern/
+# Alte Fassungen mit fremdem Code (MIT): bleiben lokal, die Karte blendet sie online aus
+alt/2026-12-01/vfx/wasser/
+alt/2026-12-01/vfx/ozean/
+alt/2026-12-01/vfx/flow/
+alt/2026-12-01/vfx/partikel/
+alt/2026-12-01/vfx/feuerstrahl/
+alt/2026-12-01/lib/mlsmpm/

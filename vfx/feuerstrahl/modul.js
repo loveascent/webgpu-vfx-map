@@ -129,7 +129,7 @@ class Feuerstrahl {
   }
 
   get gruppen() {
-    return [{ id: 'masstab', titel: 'Maßstab', offen: false, regler: [{ k: 'groesse', name: 'Maßstab (x)', min: 0.4, max: 3, schritt: 0.05, wert: this.S.groesse, info: '1 = Kasten 2,4 m breit; der Boden bleibt auf dem Kartenboden' }] },
+    return [{ id: 'masstab', titel: 'Maßstab', offen: false, regler: [{ k: 'groesse', name: 'Maßstab (x)', min: 0.4, max: 12, schritt: 0.05, wert: this.S.groesse, info: '1 = Kasten 2,4 m breit, 10 = echte Größe der Quelle (24 m); der Boden bleibt auf dem Kartenboden' }] },
       ...GRUPPEN.map((g) => (g.id === 'rechnung' ? { ...g, wahl: g.wahl.map((w) => ({ ...w, wert: this.S.q })) } : g))];
   }
   get vorlagen() { return VORLAGEN; }
